@@ -16,6 +16,7 @@ from app.core.logger import logger
 from app.database.db import init_db
 from app.services.message_batcher import recover_pending_messages
 from app.services.message_processor import graceful_shutdown
+from app.scheduler.reminders import reminder_loop
 from app.telegram.handlers import router
 
 # Задержки переподключения при сетевых сбоях (сек).
@@ -69,10 +70,18 @@ async def main():
 
     logger.info("Telegram-бот готов к работе")
 
+    # Запускаем scheduler напоминаний как фоновую задачу
+    scheduler_task = asyncio.create_task(reminder_loop(bot))
+
     try:
         await _run_polling(bot, dp)
 
     finally:
+        scheduler_task.cancel()
+        try:
+            await scheduler_task
+        except asyncio.CancelledError:
+            pass
         await graceful_shutdown()
         await bot.session.close()
         logger.info("Тая остановлена")
