@@ -104,12 +104,42 @@ def get_model_name() -> str:
 async def ask_llm(
     prompt: str,
     system_prompt: str = "Ты Тая, личный ИИ-ассистент пользователя. Отвечай на русском языке.",
+    *,
+    max_retries: int = 2,
+    backoff_base: float = 1.5,
 ) -> str:
     """
-    Отправляет запрос языковой модели.
+    Отправляет запрос языковой модели с retry и exponential backoff.
 
     Бросает LLMUnavailableError при недоступности модели,
     чтобы вызывающий код мог отличать технический сбой
     от пустого или некорректного ответа.
+
+    Parameters
+    ----------
+    max_retries : int
+        Количество повторов при ошибке (0 = без retry).
+    backoff_base : float
+        Множитель задержки между повторами.
     """
-    return await get_provider().complete(prompt, system_prompt)
+    import asyncio
+
+    last_error: Exception | None = None
+
+    for attempt in range(max_retries + 1):
+        try:
+            result = await get_provider().complete(prompt, system_prompt)
+            return result
+        except LLMUnavailableError as e:
+            last_error = e
+            if attempt < max_retries:
+                delay = backoff_base ** (attempt + 1)
+                logger.warning(
+                    "LLM retry %d/%d через %.1fс: %s",
+                    attempt + 1, max_retries, delay, e,
+                )
+                await asyncio.sleep(delay)
+            else:
+                logger.error("LLM: все %d попыток исчерпаны", max_retries + 1)
+
+    raise LLMUnavailableError(str(last_error)) from last_error

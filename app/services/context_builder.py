@@ -384,7 +384,23 @@ def format_context(memories, projects, tasks, events):
     )
 
 
+# Кэш сформированного контекста (ключ = нормализованный запрос)
+from app.utils.cache import BoundedTTLCache as _BoundedCache
+_context_cache: _BoundedCache[str, str] = _BoundedCache(max_size=64, ttl=30.0)
+
+
 async def build_context(query: str) -> str:
+    """Формирует контекст из БД для подстановки в системный промпт.
+
+    Результат кэшируется на 30 секунд — повторные вопросы
+    о том же не обращаются к БД заново.
+    """
+    cache_key = normalize(query)
+
+    cached = _context_cache.get(cache_key)
+    if cached is not None:
+        return cached
+
     try:
         # Интент определяет LLM-классификатор; при сбое — None,
         # и тогда работают прежние фразовые детекторы.
@@ -395,12 +411,15 @@ async def build_context(query: str) -> str:
         memories = await collect_memories(query, cached_intent)
         events = await collect_events(query, cached_intent)
 
-        return format_context(
+        result = format_context(
             memories=memories,
             projects=projects,
             tasks=tasks,
             events=events,
         )
+
+        _context_cache.put(cache_key, result)
+        return result
 
     except Exception:
         logger.exception("Ошибка формирования контекста")
