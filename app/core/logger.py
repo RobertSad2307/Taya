@@ -1,3 +1,5 @@
+"""Настройка логирования Таи."""
+from __future__ import annotations
 
 import logging
 from pathlib import Path
@@ -11,7 +13,7 @@ LOG_DIR.mkdir(parents=True, exist_ok=True)
 LOG_FILE = LOG_DIR / "taya.log"
 
 
-def setup_logger():
+def setup_logger() -> logging.Logger:
     logger = logging.getLogger("taya")
 
     if logger.handlers:
@@ -21,7 +23,7 @@ def setup_logger():
 
     formatter = logging.Formatter(
         "%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-        datefmt="%Y-%m-%d %H:%M:%S"
+        datefmt="%Y-%m-%d %H:%M:%S",
     )
 
     # Вывод в консоль
@@ -33,7 +35,7 @@ def setup_logger():
         LOG_FILE,
         maxBytes=5 * 1024 * 1024,
         backupCount=5,
-        encoding="utf-8"
+        encoding="utf-8",
     )
 
     file_handler.setFormatter(formatter)
