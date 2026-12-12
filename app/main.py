@@ -5,6 +5,7 @@
 недоступности сети нужен внешний цикл с backoff).
 """
 import asyncio
+import signal
 import sys
 
 from aiogram import Bot, Dispatcher
@@ -14,6 +15,7 @@ from app.core.config import BOT_TOKEN, LLM_MODEL_NAME, TIMEZONE
 from app.core.logger import logger
 from app.database.db import init_db
 from app.services.message_batcher import recover_pending_messages
+from app.services.message_processor import graceful_shutdown
 from app.telegram.handlers import router
 
 # Задержки переподключения при сетевых сбоях (сек).
@@ -71,6 +73,7 @@ async def main():
         await _run_polling(bot, dp)
 
     finally:
+        await graceful_shutdown()
         await bot.session.close()
         logger.info("Тая остановлена")
 

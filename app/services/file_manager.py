@@ -43,6 +43,7 @@ if WORKSPACE.is_symlink() or (hasattr(WORKSPACE, "is_junction") and WORKSPACE.is
     raise RuntimeError("Рабочая папка не может быть ссылкой или junction.")
 
 _PENDING: dict[str, Any] | None = None
+_PENDING_LOCK = asyncio.Lock()
 
 PLANNER_PROMPT = r"""
 Ты — интеллектуальный агент управления файлами и проектами на компьютере пользователя.
@@ -662,26 +663,27 @@ async def _execute_confirmation(action: dict[str, Any]) -> str:
 
 async def _confirm_pending(text: str) -> str | None:
     global _PENDING
-    if not _PENDING:
-        return None
-    if time.monotonic() - _PENDING["created"] > 600:
+    async with _PENDING_LOCK:
+        if not _PENDING:
+            return None
+        if time.monotonic() - _PENDING["created"] > 600:
+            _PENDING = None
+            return "Подтверждение устарело. Повтори запрос, если операция ещё нужна."
+        value = (text or "").strip().lower()
+        yes = {"да", "давай", "подтверждаю", "выполняй", "согласен", "согласна", "ок", "окей", "подтверждаю удаление", "подтверждаю перенос", "подтверждаю переименование"}
+        no = {"нет", "отмена", "отмени", "не надо", "не удаляй", "не перемещай", "не переименовывай"}
+        is_yes = value in yes or bool(re.match(r"^(да|ага|конечно|подтверждаю|выполняй)([\s,!.]|$)", value))
+        is_no = value in no or bool(re.match(r"^(нет|не надо|отмена|отмени)([\s,!.]|$)", value))
+        if is_no:
+            _PENDING = None
+            return "Хорошо, операцию отменила."
+        if not is_yes:
+            # A new substantive request supersedes the old pending confirmation.
+            _PENDING = None
+            return None
+        action = _PENDING
         _PENDING = None
-        return "Подтверждение устарело. Повтори запрос, если операция ещё нужна."
-    value = (text or "").strip().lower()
-    yes = {"да", "давай", "подтверждаю", "выполняй", "согласен", "согласна", "ок", "окей", "подтверждаю удаление", "подтверждаю перенос", "подтверждаю переименование"}
-    no = {"нет", "отмена", "отмени", "не надо", "не удаляй", "не перемещай", "не переименовывай"}
-    is_yes = value in yes or bool(re.match(r"^(да|ага|конечно|подтверждаю|выполняй)([\s,!.]|$)", value))
-    is_no = value in no or bool(re.match(r"^(нет|не надо|отмена|отмени)([\s,!.]|$)", value))
-    if is_no:
-        _PENDING = None
-        return "Хорошо, операцию отменила."
-    if not is_yes:
-        # A new substantive request supersedes the old pending confirmation.
-        _PENDING = None
-        return None
-    action = _PENDING
-    _PENDING = None
-    return await _execute_confirmation(action)
+        return await _execute_confirmation(action)
 
 
 async def handle_file_message(message: str, conversation_context: str | None = None) -> str | None:

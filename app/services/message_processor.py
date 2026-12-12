@@ -1,5 +1,9 @@
+"""Обработка входящих сообщений от владельца."""
+from __future__ import annotations
+
 import asyncio
 import re
+from typing import Any
 
 from app.database.history import log_event
 from app.services.llm_client import ask_llm
@@ -13,7 +17,12 @@ from app.services.workspace_context import (
     build_workspace_context,
 )
 from app.core.logger import logger
+from app.utils.event_bus import get_event_bus
 
+
+# Ограничение на количество фоновых задач извлечения информации.
+# Prevents unbounded memory growth during long sessions.
+_MAX_PENDING_EXTRACTIONS = 50
 
 SYSTEM_PROMPT = """
 Ты — Тая, личный ИИ-ассистент владельца.
@@ -74,10 +83,12 @@ SYSTEM_PROMPT = """
 естественными, понятными и визуально аккуратными.
 """
 
-_pending_extractions = set()
+_pending_extractions: set[asyncio.Task] = set()
+_shutdown_event: asyncio.Event | None = None
 
 
 def clean_response(text: str) -> str:
+    """Убирает Markdown-разметку для Telegram."""
     if not text:
         return ""
     text = text.strip()
@@ -96,7 +107,8 @@ def clean_response(text: str) -> str:
     return text.strip()
 
 
-async def extract_and_save(text: str):
+async def extract_and_save(text: str) -> None:
+    """Фоновое извлечение информации из сообщения."""
     try:
         logger.info("Запущено фоновое извлечение информации")
         data = await extract_information(text)
@@ -109,29 +121,53 @@ async def extract_and_save(text: str):
         logger.exception("Ошибка фонового извлечения и сохранения")
 
 
-async def wait_for_pending_extractions():
+async def wait_for_pending_extractions() -> None:
+    """Ожидает завершения всех фоновых задач извлечения."""
     while _pending_extractions:
         tasks = list(_pending_extractions)
         logger.info("Ожидание завершения операций памяти: %s", len(tasks))
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-def start_extraction(text: str):
+def start_extraction(text: str) -> None:
+    """Запускает фоновое извлечение, ограничивая количество задач."""
+    # Если накопилось слишком много — ждём раньше
+    if len(_pending_extractions) >= _MAX_PENDING_EXTRACTIONS:
+        logger.warning(
+            "Накопилось %d фоновых задач извлечения, принудительное ожидание",
+            len(_pending_extractions),
+        )
+        loop = asyncio.get_event_loop()
+        loop.create_task(wait_for_pending_extractions())
+        return
+
     task = asyncio.create_task(extract_and_save(text))
     _pending_extractions.add(task)
     task.add_done_callback(_pending_extractions.discard)
 
 
-async def save_conversation_event(event_type, content):
+async def save_conversation_event(event_type: str, content: str) -> None:
+    """Сохраняет событие разговора в историю и публикует в event bus."""
     await log_event(event_type=event_type, content=content, source="telegram")
+    bus = get_event_bus()
+    await bus.publish("message", {"type": event_type, "content": content})
 
 
-async def _save_assistant_response(response: str):
+async def _save_assistant_response(response: str) -> None:
+    """Сохраняет ответ ассистента."""
     await save_conversation_event("assistant_response", response)
     await add_conversation_turn("assistant", response)
 
 
-async def process_message(text: str):
+async def process_message(text: str) -> str:
+    """
+    Haupt-Einstieg für die Verarbeitung einer Benutzernachricht.
+
+    Routing order:
+    1. File agent (explicit workspace requests)
+    2. Task/project manager (CRUD commands)
+    3. General conversation (LLM + memory context)
+    """
     logger.info("Началась обработка сообщения")
     try:
         text = (text or "").strip()
@@ -145,11 +181,9 @@ async def process_message(text: str):
         # Persistent conversation context is available to the file agent and LLM.
         workspace_context = await build_workspace_context(limit=8)
 
-        # 1. Файловый агент запускается только после дешёвой локальной проверки.
-        # Обычные сообщения не отправляются в файловый планировщик и не тратят
-        # дополнительный запрос к локальной модели.
+        # 1. Файловый агент — только после детерминированной проверки.
         try:
-            file_response = None
+            file_response: str | None = None
             if await should_handle_file_message(text):
                 file_response = await handle_file_message(
                     text,
@@ -184,8 +218,7 @@ async def process_message(text: str):
             logger.info("Команда управления обработана")
             return response
 
-        # 3. Обычный разговор. Передаём модели и долговременную память,
-        # и последние реплики, и активный контекст рабочего пространства.
+        # 3. Обычный разговор.
         memory_context = await build_context(text)
         full_system_prompt = (
             SYSTEM_PROMPT
@@ -211,3 +244,32 @@ async def process_message(text: str):
             "Чёрт, у меня возникла техническая проблема. "
             "Попробуй отправить сообщение ещё раз."
         )
+
+
+async def graceful_shutdown() -> None:
+    """
+    Корректное завершение: дожидается всех фоновых задач
+    и публикует shutdown-событие.
+    """
+    global _shutdown_event
+    if _shutdown_event is not None:
+        _shutdown_event.set()
+
+    logger.info("Graceful shutdown: ожидание фоновых задач...")
+    # Ждём завершения pending extractions с таймаутом
+    try:
+        await asyncio.wait_for(wait_for_pending_extractions(), timeout=30.0)
+    except asyncio.TimeoutError:
+        logger.warning(
+            "Graceful shutdown: %d задач не завершилось за 30с",
+            len(_pending_extractions),
+        )
+
+    bus = get_event_bus()
+    await bus.publish("shutdown", {"reason": "graceful"})
+    logger.info("Graceful shutdown завершён")
+
+
+def get_pending_count() -> int:
+    """Диагностика: количество фоновых задач."""
+    return len(_pending_extractions)

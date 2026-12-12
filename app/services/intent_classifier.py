@@ -12,16 +12,15 @@ LLM-классификация интентов пользователя.
 - memory_overview    — «что ты обо мне знаешь»
 - other              — обычный вопрос, ищем релевантное
 
-Результат кэшируется в памяти процесса (TTL), чтобы не дёргать
+Результат кэшируется в памяти процесса (TTL + LRU), чтобы не дёргать
 модель на каждое сообщение. При недоступности модели
 возвращается "other" — контекстный билдер тогда работает
 по токенной релевантности, как раньше.
 """
 
-import time
-
 from app.core.logger import logger
 from app.services.llm_client import LLMUnavailableError, ask_llm
+from app.utils.cache import BoundedTTLCache
 
 
 INTENT_SYSTEM_PROMPT = """
@@ -54,23 +53,8 @@ VALID_INTENTS = {
     "other",
 }
 
-_CACHE_TTL_SECONDS = 120
-_cache: dict[str, tuple[float, str]] = {}
-
-
-def _cached(text: str) -> str | None:
-    entry = _cache.get(text)
-
-    if not entry:
-        return None
-
-    timestamp, intent = entry
-
-    if time.monotonic() - timestamp > _CACHE_TTL_SECONDS:
-        _cache.pop(text, None)
-        return None
-
-    return intent
+# Bounded LRU cache: максимум 512 записей, TTL 120 секунд
+_cache: BoundedTTLCache[str, str] = BoundedTTLCache(max_size=512, ttl=120.0)
 
 
 async def detect_intent(text: str) -> str:
@@ -83,8 +67,7 @@ async def detect_intent(text: str) -> str:
     if not text:
         return "other"
 
-    cached = _cached(text)
-
+    cached = _cache.get(text)
     if cached:
         return cached
 
@@ -106,6 +89,6 @@ async def detect_intent(text: str) -> str:
     if intent not in VALID_INTENTS:
         intent = "other"
 
-    _cache[text] = (time.monotonic(), intent)
+    _cache.put(text, intent)
 
     return intent
