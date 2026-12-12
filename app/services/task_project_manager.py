@@ -149,7 +149,7 @@ completed, cancelled.
 """
 
 
-def normalize(value):
+def normalize(value: object) -> str:
     if not value:
         return ""
 
@@ -160,7 +160,7 @@ def normalize(value):
     return value
 
 
-def similarity(a, b):
+def similarity(a: str | None, b: str | None) -> float:
     a = normalize(a)
     b = normalize(b)
 
@@ -170,7 +170,7 @@ def similarity(a, b):
     return SequenceMatcher(None, a, b).ratio()
 
 
-def parse_json(text):
+def parse_json(text: str | None) -> dict | None:
     if not text:
         return None
 
@@ -202,7 +202,7 @@ def parse_json(text):
         return None
 
 
-def task_from_row(row):
+def task_from_row(row: object) -> dict:
     if isinstance(row, dict):
         return row
 
@@ -218,7 +218,7 @@ def task_from_row(row):
     }
 
 
-async def parse_command(message):
+async def parse_command(message: str) -> dict | None:
     if not MANAGEMENT_WORDS.search(message):
         return None
 
@@ -250,7 +250,7 @@ async def parse_command(message):
     return data
 
 
-async def find_task(target):
+async def find_task(target: str) -> tuple[dict | None, list[dict]]:
     if not target:
         return None, []
 
@@ -288,7 +288,7 @@ async def find_task(target):
     return scored[0][1], []
 
 
-async def find_project(target):
+async def find_project(target: str) -> tuple[dict | None, list[dict]]:
     if not target:
         return None, []
 
@@ -323,7 +323,7 @@ async def find_project(target):
     return scored[0][1], []
 
 
-def candidates_text(items):
+def candidates_text(items: list[dict]) -> str:
     if not items:
         return ""
 
@@ -333,7 +333,7 @@ def candidates_text(items):
     )
 
 
-def validate_priority(value):
+def validate_priority(value: object) -> int | None:
     if value is None:
         return None
 
@@ -348,7 +348,7 @@ def validate_priority(value):
     return None
 
 
-def validate_date(value):
+def validate_date(value: object) -> str | None:
     if not value:
         return None
 
@@ -363,7 +363,7 @@ def validate_date(value):
     return value
 
 
-async def create_new_task(data):
+async def create_new_task(data: dict) -> str:
     title = data.get("title")
 
     if not title or not str(title).strip():
@@ -416,7 +416,7 @@ async def create_new_task(data):
     return result
 
 
-async def create_new_project(data):
+async def create_new_project(data: dict) -> str:
     title = data.get("title")
 
     if not title or not str(title).strip():
@@ -439,7 +439,7 @@ async def create_new_project(data):
     )
 
 
-async def list_tasks(data):
+async def list_tasks(data: dict) -> str:
     filters = data.get("filters") or {}
     status = filters.get("status")
 
@@ -481,7 +481,7 @@ async def list_tasks(data):
     return result
 
 
-async def list_projects():
+async def list_projects() -> str:
     projects = await get_projects(limit=100)
 
     if not projects:
@@ -498,7 +498,7 @@ async def list_projects():
     return "📂 Проекты:\n\n" + "\n".join(lines)
 
 
-async def show_project(target):
+async def show_project(target: str) -> str:
     project, ambiguous = await find_project(target)
 
     if ambiguous:
@@ -543,7 +543,7 @@ async def show_project(target):
     return "\n".join(lines)
 
 
-async def change_task_status(data):
+async def change_task_status(data: dict) -> str:
     target = data.get("target")
     status = data.get("status")
 
@@ -587,7 +587,7 @@ async def change_task_status(data):
     )
 
 
-async def update_existing_task(data):
+async def update_existing_task(data: dict) -> str:
     target = data.get("target")
 
     if not target:
@@ -675,7 +675,7 @@ async def update_existing_task(data):
     )
 
 
-async def update_existing_project(data):
+async def update_existing_project(data: dict) -> str:
     target = data.get("target")
 
     if not target:
@@ -740,7 +740,7 @@ async def update_existing_project(data):
     )
 
 
-async def handle_management_message(message):
+async def handle_management_message(message: str) -> str | None:
     """
     Возвращает ответ, если сообщение является командой управления.
     Возвращает None, если это обычное сообщение.
