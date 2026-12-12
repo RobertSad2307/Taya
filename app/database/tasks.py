@@ -1,25 +1,29 @@
+"""Слой задач: CRUD-операции над таблицей tasks."""
+from __future__ import annotations
+
+from typing import Any
 
 import aiosqlite
 
 from app.database.db import DB_PATH
 
 
-VALID_STATUSES = {
+VALID_STATUSES: set[str] = {
     "planned",
     "in_progress",
     "waiting",
     "completed",
-    "cancelled"
+    "cancelled",
 }
 
 
 async def create_task(
     title: str,
-    description: str = None,
+    description: str | None = None,
     priority: int = 3,
-    due_at: str = None,
-    project_id: int = None
-):
+    due_at: str | None = None,
+    project_id: int | None = None,
+) -> int:
     if not title or not title.strip():
         raise ValueError("Название задачи не может быть пустым.")
 
@@ -34,14 +38,14 @@ async def create_task(
             )
             VALUES (?, ?, ?, ?, ?)
             """,
-            (title.strip(), description, priority, due_at, project_id)
+            (title.strip(), description, priority, due_at, project_id),
         )
 
         await db.commit()
         return cursor.lastrowid
 
 
-async def get_tasks(status=None, project_id=None):
+async def get_tasks(status: str | None = None, project_id: int | None = None) -> list[Any]:
     async with aiosqlite.connect(DB_PATH) as db:
         query = """
             SELECT id, title, description, status,
@@ -49,7 +53,7 @@ async def get_tasks(status=None, project_id=None):
             FROM tasks
             WHERE 1 = 1
         """
-        values = []
+        values: list[Any] = []
 
         if status is not None:
             if status not in VALID_STATUSES:
@@ -68,20 +72,20 @@ async def get_tasks(status=None, project_id=None):
         return await cursor.fetchall()
 
 
-async def get_task_by_id(task_id: int):
+async def get_task_by_id(task_id: int) -> dict[str, Any] | None:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
 
         cursor = await db.execute(
             "SELECT * FROM tasks WHERE id = ?",
-            (task_id,)
+            (task_id,),
         )
 
         row = await cursor.fetchone()
         return dict(row) if row else None
 
 
-async def update_task_status(task_id: int, new_status: str):
+async def update_task_status(task_id: int, new_status: str) -> bool:
     if new_status not in VALID_STATUSES:
         raise ValueError("Неизвестный статус задачи.")
 
@@ -92,7 +96,7 @@ async def update_task_status(task_id: int, new_status: str):
             SET status = ?, updated_at = CURRENT_TIMESTAMP
             WHERE id = ?
             """,
-            (new_status, task_id)
+            (new_status, task_id),
         )
 
         await db.commit()
@@ -101,18 +105,18 @@ async def update_task_status(task_id: int, new_status: str):
 
 async def update_task(
     task_id: int,
-    title: str = None,
-    description: str = None,
-    priority: int = None,
-    due_at: str = None,
-    project_id: int = None
-):
+    title: str | None = None,
+    description: str | None = None,
+    priority: int | None = None,
+    due_at: str | None = None,
+    project_id: int | None = None,
+) -> bool:
     if priority is not None and not 1 <= priority <= 5:
         raise ValueError("Приоритет должен быть от 1 до 5.")
 
     async with aiosqlite.connect(DB_PATH) as db:
-        updates = []
-        values = []
+        updates: list[str] = []
+        values: list[Any] = []
 
         if title is not None:
             if not title.strip():

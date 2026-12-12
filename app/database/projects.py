@@ -1,24 +1,28 @@
+"""Слой проектов: CRUD-операции над таблицей projects."""
+from __future__ import annotations
+
+from typing import Any
 
 import aiosqlite
 
 from app.database.db import DB_PATH
 
 
-VALID_PROJECT_STATUSES = {
+VALID_PROJECT_STATUSES: set[str] = {
     "planned",
     "in_progress",
     "waiting",
     "completed",
-    "cancelled"
+    "cancelled",
 }
 
 
 async def create_project(
     title: str,
-    description: str = None,
+    description: str | None = None,
     priority: int = 3,
-    status: str = "in_progress"
-):
+    status: str = "in_progress",
+) -> int:
     if not isinstance(title, str) or not title.strip():
         raise ValueError("Название проекта не может быть пустым.")
 
@@ -34,14 +38,14 @@ async def create_project(
             INSERT INTO projects (title, description, priority, status)
             VALUES (?, ?, ?, ?)
             """,
-            (title.strip(), description, priority, status)
+            (title.strip(), description, priority, status),
         )
 
         await db.commit()
         return cursor.lastrowid
 
 
-async def get_projects(status=None, limit=50):
+async def get_projects(status: str | None = None, limit: int = 50) -> list[dict[str, Any]]:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
 
@@ -56,7 +60,7 @@ async def get_projects(status=None, limit=50):
                 ORDER BY priority ASC, updated_at DESC
                 LIMIT ?
                 """,
-                (status, limit)
+                (status, limit),
             )
         else:
             cursor = await db.execute(
@@ -65,19 +69,19 @@ async def get_projects(status=None, limit=50):
                 ORDER BY priority ASC, updated_at DESC
                 LIMIT ?
                 """,
-                (limit,)
+                (limit,),
             )
 
         return [dict(row) for row in await cursor.fetchall()]
 
 
-async def get_project_by_id(project_id: int):
+async def get_project_by_id(project_id: int) -> dict[str, Any] | None:
     async with aiosqlite.connect(DB_PATH) as db:
         db.row_factory = aiosqlite.Row
 
         cursor = await db.execute(
             "SELECT * FROM projects WHERE id = ?",
-            (project_id,)
+            (project_id,),
         )
 
         row = await cursor.fetchone()
@@ -86,11 +90,11 @@ async def get_project_by_id(project_id: int):
 
 async def update_project(
     project_id: int,
-    title: str = None,
-    description: str = None,
-    priority: int = None,
-    status: str = None
-):
+    title: str | None = None,
+    description: str | None = None,
+    priority: int | None = None,
+    status: str | None = None,
+) -> bool:
     if priority is not None and not 1 <= priority <= 5:
         raise ValueError("Приоритет должен быть от 1 до 5.")
 
@@ -98,8 +102,8 @@ async def update_project(
         raise ValueError("Неизвестный статус проекта.")
 
     async with aiosqlite.connect(DB_PATH) as db:
-        updates = []
-        values = []
+        updates: list[str] = []
+        values: list[Any] = []
 
         if title is not None:
             if not title.strip():
@@ -131,7 +135,7 @@ async def update_project(
             SET {", ".join(updates)}
             WHERE id = ?
             """,
-            values
+            values,
         )
 
         await db.commit()

@@ -1,13 +1,48 @@
+"""Точка входа Telegram-бота Тая.
 
+Запускает polling с автоматическим восстановлением после
+сетевых сбоев (aiogram сам переподключается, но при долгой
+недоступности сети нужен внешний цикл с backoff).
+"""
 import asyncio
+import sys
 
 from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramNetworkError
 
 from app.core.config import BOT_TOKEN, LLM_MODEL_NAME, TIMEZONE
 from app.core.logger import logger
 from app.database.db import init_db
 from app.services.message_batcher import recover_pending_messages
 from app.telegram.handlers import router
+
+# Задержки переподключения при сетевых сбоях (сек).
+_RECONNECT_DELAYS = (1, 2, 5, 10, 30, 60)
+
+
+async def _run_polling(bot: Bot, dp: Dispatcher) -> None:
+    """Цикл polling с экспоненциальным backoff при обрыве сети."""
+    attempt = 0
+
+    while True:
+        try:
+            await dp.start_polling(bot)
+            return  # нормальное завершение (stop_polling)
+
+        except (TelegramNetworkError, OSError, asyncio.TimeoutError) as error:
+            attempt += 1
+            delay = _RECONNECT_DELAYS[min(attempt - 1, len(_RECONNECT_DELAYS) - 1)]
+            logger.warning(
+                "Сеть недоступна (%s), переподключение через %s с. Попытка %d",
+                type(error).__name__,
+                delay,
+                attempt,
+            )
+            await asyncio.sleep(delay)
+
+        except Exception:
+            logger.exception("Критическая ошибка Telegram")
+            raise
 
 
 async def main():
@@ -33,10 +68,7 @@ async def main():
     logger.info("Telegram-бот готов к работе")
 
     try:
-        await dp.start_polling(bot)
-
-    except Exception:
-        logger.exception("Критическая ошибка Telegram")
+        await _run_polling(bot, dp)
 
     finally:
         await bot.session.close()
@@ -49,3 +81,4 @@ if __name__ == "__main__":
 
     except KeyboardInterrupt:
         print("\nТая остановлена вручную.")
+        sys.exit(0)

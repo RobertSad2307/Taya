@@ -147,4 +147,5 @@ async def init_db():
 
         await db.commit()
 
-    print(f"База памяти готова: {DB_PATH}")
+    from app.core.logger import logger
+    logger.info("База памяти готова: %s", DB_PATH)
