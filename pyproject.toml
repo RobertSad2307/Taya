@@ -1,0 +1,35 @@
+[project]
+name = "taya"
+version = "0.1.0"
+description = "Личный ИИ-ассистент в Telegram с долговременной памятью"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+
+dependencies = [
+    "aiogram>=3.0",
+    "aiosqlite>=0.20",
+    "openai>=1.0",
+    "pydantic>=2.0",
+    "pydantic-settings>=2.0",
+    "python-dotenv>=1.0",
+    "send2trash>=1.8",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "pytest-aiogram>=1.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]
