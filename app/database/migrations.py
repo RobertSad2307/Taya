@@ -159,3 +159,41 @@ async def _migration_3(db: aiosqlite.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_taya_workspace_turns_created
         ON taya_workspace_turns(id DESC)
     """)
+
+
+@migration(4, "performance_indexes")
+async def _migration_4(db: aiosqlite.Connection) -> None:
+    """Добавляет индексы для ускорения типичных запросов."""
+
+    # memories: поиск активных по категории
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_memories_active_category
+        ON memories(is_active, category)
+    """)
+
+    # memories: поиск по confidence (для сортировки релевантности)
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_memories_confidence
+        ON memories(confidence DESC)
+        WHERE is_active = 1
+    """)
+
+    # events: ближайшие события
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_events_start_at
+        ON events(start_at)
+        WHERE status = 'planned' AND start_at IS NOT NULL
+    """)
+
+    # tasks: дедлайны
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_tasks_due_at
+        ON tasks(due_at)
+        WHERE status = 'planned' AND due_at IS NOT NULL
+    """)
+
+    # history: последние события по типу
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_history_type_created
+        ON history(event_type, created_at DESC)
+    """)

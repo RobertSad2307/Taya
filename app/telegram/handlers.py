@@ -34,10 +34,15 @@ async def receive_message(message: Message) -> None:
         logger.warning("Отклонён посторонний пользователь: %s", user.id)
         return
 
-    # Команда /status для диагностики
-    if message.text and message.text.strip() == "/status":
-        await handle_status_command(message)
-        return
+    # Команды диагностики и помощи
+    if message.text:
+        stripped = message.text.strip()
+        if stripped == "/status":
+            await handle_status_command(message)
+            return
+        if stripped == "/help":
+            await handle_help_command(message)
+            return
 
     if not message.text:
         await message.answer(
@@ -50,6 +55,24 @@ async def receive_message(message: Message) -> None:
     logger.info("Получено новое сообщение от владельца (#%d)", _message_count)
 
     await batcher.add_message(message)
+
+
+async def handle_help_command(message: Message) -> None:
+    """Команда /help — список доступных команд."""
+    help_text = (
+        "🤖 Привет, я Тая!\n\n"
+        "Просто напиши мне что-нибудь — я отвечу.\n\n"
+        "Доступные команды:\n"
+        "• /status — диагностика бота\n"
+        "• /help — эта справка\n\n"
+        "Что я умею:\n"
+        "• Отвечать на вопросы\n"
+        "• Запоминать информацию о тебе\n"
+        "• Управлять задачами и проектами\n"
+        "• Работать с файлами в рабочей папке\n"
+        "• Напоминать о событиях и дедлайнах"
+    )
+    await message.answer(help_text)
 
 
 async def handle_status_command(message: Message) -> None:
