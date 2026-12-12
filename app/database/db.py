@@ -1,18 +1,42 @@
+"""
+Подключение к базе и инициализация схемы.
 
-import aiosqlite
+Схема описана декларативно (CREATE TABLE IF NOT EXISTS +
+индексы), а изменения структуры выполняются через версионные
+миграции из app.database.migrations. Таблица schema_version
+хранит номер применённой миграции.
+"""
 from pathlib import Path
 
-BASE_DIR = Path(__file__).resolve().parents[2]
+import aiosqlite
+
+from app.core.config import BASE_DIR
+
 DB_PATH = BASE_DIR / "data" / "taya.db"
 
 
 async def init_db():
-    """Создаёт таблицы и безопасно обновляет структуру базы."""
+    """Создаёт таблицы и применяет миграции при необходимости."""
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 
     async with aiosqlite.connect(DB_PATH) as db:
         await db.execute("PRAGMA foreign_keys = ON")
+
+        # Таблица версий схемы.
+        await db.execute("""
+            CREATE TABLE IF NOT EXISTS schema_version (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                version INTEGER NOT NULL DEFAULT 0
+            )
+        """)
+
+        await db.execute("""
+            INSERT OR IGNORE INTO schema_version (id, version)
+            VALUES (1, 0)
+        """)
+
+        # --- Декларативная схема ---
 
         await db.execute("""
             CREATE TABLE IF NOT EXISTS message_queue (
@@ -81,16 +105,6 @@ async def init_db():
             )
         """)
 
-        # Миграция для уже существующих баз данных.
-        cursor = await db.execute("PRAGMA table_info(tasks)")
-        columns = [row[1] for row in await cursor.fetchall()]
-
-        if "project_id" not in columns:
-            await db.execute("""
-                ALTER TABLE tasks
-                ADD COLUMN project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL
-            """)
-
         await db.execute("""
             CREATE INDEX IF NOT EXISTS idx_tasks_project_id
             ON tasks(project_id)
@@ -126,52 +140,10 @@ async def init_db():
             )
         """)
 
-        # Полнотекстовый индекс воспоминаний (FTS5).
-        # Внешний ключ привязывает строки к memories.id,
-        # поэтому is_active и confidence всегда актуальны.
-        await db.execute("""
-            CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
-                content,
-                content='memories',
-                content_rowid='id'
-            )
-        """)
+        # --- Миграции ---
 
-        # Триггеры синхронизируют FTS-индекс с таблицей memories.
-        await db.execute("""
-            CREATE TRIGGER IF NOT EXISTS memories_ai AFTER INSERT ON memories
-            BEGIN
-                INSERT INTO memories_fts(rowid, content)
-                VALUES (new.id, new.content);
-            END
-        """)
-
-        await db.execute("""
-            CREATE TRIGGER IF NOT EXISTS memories_ad AFTER DELETE ON memories
-            BEGIN
-                INSERT INTO memories_fts(memories_fts, rowid, content)
-                VALUES ('delete', old.id, old.content);
-            END
-        """)
-
-        await db.execute("""
-            CREATE TRIGGER IF NOT EXISTS memories_au AFTER UPDATE OF content ON memories
-            BEGIN
-                INSERT INTO memories_fts(memories_fts, rowid, content)
-                VALUES ('delete', old.id, old.content);
-                INSERT INTO memories_fts(rowid, content)
-                VALUES (new.id, new.content);
-            END
-        """)
-
-        # Первичное наполнение индекса существующими записями.
-        await db.execute("""
-            INSERT INTO memories_fts(rowid, content)
-            SELECT id, content FROM memories m
-            WHERE NOT EXISTS (
-                SELECT 1 FROM memories_fts WHERE rowid = m.id
-            )
-        """)
+        from app.database.migrations import apply_migrations
+        await apply_migrations(db)
 
         await db.commit()
 

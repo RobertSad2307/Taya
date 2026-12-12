@@ -1,0 +1,9 @@
+aiogram==3.34.0
+aiosqlite==0.22.1
+openai==3.60.0
+pydantic==2.14.4
+pydantic-settings==2.16.4
+python-dotenv==1.2.4
+Send2Trash==2.2.0
+pytest==9.2.0
+pytest-asyncio==1.5.0

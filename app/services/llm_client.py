@@ -1,65 +1,73 @@
+"""
+Клиент языковой модели.
+
+Слой абстракции над провайдером: остальной код импортирует
+только ask_llm / LLMUnavailableError и не знает, какой именно
+провайдер и модель используются. Смена модели или провайдера
+делается через .env (LLM_BASE_URL, LLM_MODEL_NAME, ...),
+без правки кода.
+"""
+from typing import Protocol
+
 from openai import AsyncOpenAI
 
-from app.core.config import (
-    LLM_API_KEY,
-    LLM_BASE_URL,
-    LLM_MAX_TOKENS,
-    LLM_MODEL_NAME,
-    LLM_TEMPERATURE,
-    LLM_TIMEOUT,
-    NO_THINK_PREFIX,
-)
+from app.core.config import settings
 from app.core.logger import logger
 
 
-client = AsyncOpenAI(
-    base_url=LLM_BASE_URL,
-    api_key=LLM_API_KEY,
-    timeout=LLM_TIMEOUT,
-)
-
-
 class LLMUnavailableError(RuntimeError):
-    """Модель недоступна или не ответила корректно."""
+    """Модель недоступна или ответ некорректен."""
 
 
-def get_model_name() -> str:
-    """Имя текущей модели (удобно для логов и тестов)."""
-    return LLM_MODEL_NAME
+class LLMProvider(Protocol):
+    """Контракт провайдера. Позволяет заменить реализацию."""
+
+    async def complete(
+        self,
+        prompt: str,
+        system_prompt: str,
+    ) -> str: ...
 
 
-async def ask_llm(
-    prompt: str,
-    system_prompt: str = "Ты Тая, личный ИИ-ассистент пользователя. Отвечай на русском языке.",
-):
+class OpenAICompatProvider:
     """
-    Отправляет запрос языковой модели.
+    Провайдер для любого OpenAI-совместимого API
+    (LM Studio, llama.cpp server, Ollama, OpenAI и т.д.).
 
-    Бросает LLMUnavailableError, если модель недоступна,
-    чтобы вызывающий код мог отличать технический сбой
-    от пустого ответа и решить, что делать дальше.
+    Параметры берутся из конфигурации (.env), поэтому смена
+    модели/сервера не требует изменения кода.
     """
 
-    user_content = prompt
-    if NO_THINK_PREFIX:
-        user_content = NO_THINK_PREFIX + "\n" + prompt
-
-    try:
-        response = await client.chat.completions.create(
-            model=LLM_MODEL_NAME,
-            messages=[
-                {
-                    "role": "system",
-                    "content": system_prompt
-                },
-                {
-                    "role": "user",
-                    "content": user_content
-                }
-            ],
-            temperature=LLM_TEMPERATURE,
-            max_tokens=LLM_MAX_TOKENS,
+    def __init__(self) -> None:
+        self._client = AsyncOpenAI(
+            base_url=settings.llm_base_url,
+            api_key=settings.llm_api_key,
+            timeout=settings.llm_timeout,
         )
+
+    async def complete(
+        self,
+        prompt: str,
+        system_prompt: str,
+    ) -> str:
+        user_content = prompt
+
+        if settings.no_think_prefix:
+            user_content = settings.no_think_prefix + "\n" + prompt
+
+        try:
+            response = await self._client.chat.completions.create(
+                model=settings.llm_model_name,
+                messages=[
+                    {"role": "system", "content": system_prompt},
+                    {"role": "user", "content": user_content},
+                ],
+                temperature=settings.llm_temperature,
+                max_tokens=settings.llm_max_tokens,
+            )
+        except Exception as error:
+            logger.exception("Ошибка обращения к языковой модели")
+            raise LLMUnavailableError(str(error)) from error
 
         answer = response.choices[0].message.content
 
@@ -68,9 +76,40 @@ async def ask_llm(
 
         return answer.strip()
 
-    except LLMUnavailableError:
-        raise
 
-    except Exception as error:
-        logger.exception("Ошибка обращения к языковой модели")
-        raise LLMUnavailableError(str(error)) from error
+_provider: LLMProvider | None = None
+
+
+def get_provider() -> LLMProvider:
+    """Ленивая инициализация провайдера (singleton)."""
+    global _provider
+
+    if _provider is None:
+        _provider = OpenAICompatProvider()
+
+    return _provider
+
+
+def set_provider(provider: LLMProvider) -> None:
+    """Подменяет провайдер (используется в тестах)."""
+    global _provider
+    _provider = provider
+
+
+def get_model_name() -> str:
+    """Имя текущей модели (для логов и диагностики)."""
+    return settings.llm_model_name
+
+
+async def ask_llm(
+    prompt: str,
+    system_prompt: str = "Ты Тая, личный ИИ-ассистент пользователя. Отвечай на русском языке.",
+) -> str:
+    """
+    Отправляет запрос языковой модели.
+
+    Бросает LLMUnavailableError при недоступности модели,
+    чтобы вызывающий код мог отличать технический сбой
+    от пустого или некорректного ответа.
+    """
+    return await get_provider().complete(prompt, system_prompt)
