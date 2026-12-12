@@ -1,5 +1,9 @@
+"""Батчер сообщений: накапливает сообщения и обрабатывает их пачкой."""
+from __future__ import annotations
+
 import asyncio
 import uuid
+from typing import Any
 
 from app.core.logger import logger
 from app.database.queue import (
@@ -25,11 +29,11 @@ class MessageBatcher:
 
     def __init__(self, delay: float = 2.5):
         self.delay = delay
-        self.buffers = {}
-        self.tasks = {}
-        self.locks = {}
+        self.buffers: dict[int, list[Any]] = {}
+        self.tasks: dict[int, asyncio.Task] = {}
+        self.locks: dict[int, asyncio.Lock] = {}
 
-    async def add_message(self, message):
+    async def add_message(self, message: Any) -> None:
         chat_id = message.chat.id
 
         self.buffers.setdefault(chat_id, []).append(message)
@@ -43,8 +47,8 @@ class MessageBatcher:
             self._delayed_process(chat_id)
         )
 
-    async def _delayed_process(self, chat_id):
-        messages = []
+    async def _delayed_process(self, chat_id: int) -> None:
+        messages: list[Any] = []
 
         try:
             await asyncio.sleep(self.delay)
@@ -70,7 +74,7 @@ class MessageBatcher:
 
             async with lock:
                 batch_id = uuid.uuid4().hex
-                queue_ids = []
+                queue_ids: list[int] = []
 
                 for message in messages:
                     queue_id = await enqueue_message(
@@ -127,9 +131,11 @@ class MessageBatcher:
                 self.tasks.pop(chat_id, None)
 
 
-async def recover_pending_messages():
+async def recover_pending_messages() -> int:
     """Возвращает незавершённые сообщения в очередь после перезапуска."""
     count = await recover_queue()
 
     if count:
         logger.info("Восстановлено необработанных сообщений: %s", count)
+
+    return count
