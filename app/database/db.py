@@ -15,7 +15,7 @@ from app.core.config import BASE_DIR
 DB_PATH = BASE_DIR / "data" / "taya.db"
 
 
-async def init_db():
+async def init_db() -> None:
     """Создаёт таблицы и применяет миграции при необходимости."""
 
     DB_PATH.parent.mkdir(parents=True, exist_ok=True)
