@@ -67,6 +67,12 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/done "):
             await handle_done_command(message, stripped[6:].strip())
             return
+        if stripped.startswith("/search "):
+            await handle_search_command(message, stripped[8:].strip())
+            return
+        if stripped.startswith("/forget "):
+            await handle_forget_command(message, stripped[8:].strip())
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -102,7 +108,9 @@ async def handle_help_command(message: Message) -> None:
         "• /export — выгрузка всех данных в JSON\n"
         "• /import — восстановление из файла экспорта (пришли файл)\n"
         "• /add <название> — быстрое добавление задачи\n"
-        "• /done <id> — завершить задачу\n\n"
+        "• /done <id> — завершить задачу\n"
+        "• /search <запрос> — поиск в воспоминаниях\n"
+        "• /forget <id> — удалить воспоминание\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -267,6 +275,52 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_search_command(message: Message, query: str) -> None:
+    """Команда /search <запрос> — поиск в воспоминаниях."""
+    from app.database.memory import search_memories
+
+    if not query:
+        await message.answer("Использование: /search <запрос>")
+        return
+
+    results = await search_memories(query, limit=5)
+
+    if not results:
+        await message.answer(f"🔍 По запросу \"{query}\" ничего не найдено.")
+        return
+
+    lines = [f"🔍 Найдено {len(results)} записей:"]
+    for row in results:
+        # row может быть Row или tuple
+        if hasattr(row, "keys"):
+            mem_id = row["id"]
+            content = row["content"]
+        else:
+            mem_id = row[0]
+            content = row[1]
+        lines.append(f"  #{mem_id}: {content[:100]}")
+
+    await message.answer("\n".join(lines))
+
+
+async def handle_forget_command(message: Message, mem_id_str: str) -> None:
+    """Команда /forget <id> — мягкое отключение воспоминания."""
+    from app.database.memory import deactivate_memory
+
+    if not mem_id_str:
+        await message.answer("Использование: /forget <id воспоминания>")
+        return
+
+    try:
+        mem_id = int(mem_id_str)
+    except ValueError:
+        await message.answer("ID должен быть числом. Пример: /forget 5")
+        return
+
+    await deactivate_memory(mem_id)
+    await message.answer(f"🗑 Воспоминание #{mem_id} отключено.")
 
 
 async def handle_import_file(message: Message) -> None:
