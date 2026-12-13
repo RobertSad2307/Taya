@@ -38,6 +38,8 @@ def temp_db(tmp_path, monkeypatch):
     import app.database.events as events_module
     import app.database.history as history_module
     import app.database.queue as queue_module
+    import app.database.tags as tags_module
+    import app.database.recurring as recurring_module
     import app.services.workspace_context as workspace_module
 
     for module in (
@@ -47,6 +49,8 @@ def temp_db(tmp_path, monkeypatch):
         events_module,
         history_module,
         queue_module,
+        tags_module,
+        recurring_module,
         workspace_module,
     ):
         monkeypatch.setattr(module, "DB_PATH", db_path)
