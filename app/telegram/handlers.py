@@ -97,6 +97,9 @@ async def receive_message(message: Message) -> None:
         if stripped == "/ping":
             await message.answer("🏓 Pong!")
             return
+        if stripped.startswith("/remember "):
+            await handle_remember_command(message, stripped[10:].strip())
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -136,7 +139,9 @@ async def handle_help_command(message: Message) -> None:
         "• /search <запрос> — поиск в воспоминаниях\n"
         "• /forget <id> — удалить воспоминание\n"
         "• /stats — статистика по базе данных\n"
-        "• /backup — бэкап базы данных\n\n"
+        "• /backup — бэкап базы данных\n"
+        "• /remember <факт> — вручную сохранить в память\n"
+        "• /ping — быстрая проверка\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -301,6 +306,21 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_remember_command(message: Message, content: str) -> None:
+    """Команда /remember <факт> — ручное сохранение в память."""
+    from app.database.memory import save_memory
+
+    if not content:
+        await message.answer("Использование: /remember <что запомнить>")
+        return
+
+    try:
+        mem_id = await save_memory(content=content, category="manual", confidence=1.0, source="command")
+        await message.answer(f"🧠 Запомнила! ID: #{mem_id}")
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: {e}")
 
 
 async def handle_backup_command(message: Message) -> None:
