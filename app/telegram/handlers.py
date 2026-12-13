@@ -34,7 +34,7 @@ async def receive_message(message: Message) -> None:
         logger.warning("Отклонён посторонний пользователь: %s", user.id)
         return
 
-    # Команды диагностики и помощи
+    # Команды диагностики, помощи и быстрого управления
     if message.text:
         stripped = message.text.strip()
         if stripped == "/status":
@@ -42,6 +42,12 @@ async def receive_message(message: Message) -> None:
             return
         if stripped == "/help":
             await handle_help_command(message)
+            return
+        if stripped == "/tasks":
+            await handle_tasks_command(message)
+            return
+        if stripped.startswith("/add "):
+            await handle_add_task_command(message, stripped[5:].strip())
             return
 
     if not message.text:
@@ -64,7 +70,9 @@ async def handle_help_command(message: Message) -> None:
         "Просто напиши мне что-нибудь — я отвечу.\n\n"
         "Доступные команды:\n"
         "• /status — диагностика бота\n"
-        "• /help — эта справка\n\n"
+        "• /help — эта справка\n"
+        "• /tasks — список активных задач\n"
+        "• /add <название> — быстрое добавление задачи\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -73,6 +81,41 @@ async def handle_help_command(message: Message) -> None:
         "• Напоминать о событиях и дедлайнах"
     )
     await message.answer(help_text)
+
+
+async def handle_tasks_command(message: Message) -> None:
+    """Команда /tasks — быстрый список активных задач."""
+    from app.database.tasks import get_tasks
+
+    tasks = await get_tasks()
+    active = [t for t in tasks if t[3] in ("planned", "in_progress", "waiting")]
+
+    if not active:
+        await message.answer("📝 Активных задач нет. Отдыхай!")
+        return
+
+    lines = ["📝 Активные:"]
+    for t in active[:15]:
+        # t = (id, title, description, status, priority, due_at, created_at, project_id)
+        due = f" — до {t[5]}" if t[5] else ""
+        lines.append(f"  {t[0]}. {t[1]}{due}")
+
+    if len(active) > 15:
+        lines.append(f"  ... и ещё {len(active) - 15}")
+
+    await message.answer("\n".join(lines))
+
+
+async def handle_add_task_command(message: Message, title: str) -> None:
+    """Команда /add <название> — быстрое добавление задачи."""
+    from app.database.tasks import create_task
+
+    if not title:
+        await message.answer("Использование: /add <название задачи>")
+        return
+
+    task_id = await create_task(title=title, priority=3)
+    await message.answer(f"✅ Задача #{task_id} добавлена: {title}")
 
 
 async def handle_status_command(message: Message) -> None:
