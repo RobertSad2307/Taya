@@ -696,9 +696,9 @@ async def handle_status_command(message: Message) -> None:
     from app.services.intent_classifier import _cache as intent_cache
 
     status_lines = [
-        "📊 Статус Таи:",
+        "📊 <b>Статус Таи</b>",
         f"⏱ Uptime: {hours}ч {minutes}м {seconds}с",
-        f"📨 Обработано сообщений: {_message_count}",
+        f"📨 Обработано сообщений: <b>{_message_count}</b>",
         f"🔄 Фоновых задач в очереди: {pending}",
         f"🧠 Кэш интентов: {len(intent_cache)} записей",
     ]
@@ -707,7 +707,7 @@ async def handle_status_command(message: Message) -> None:
     stats = llm_stats.summary()
     if stats["total_calls"] > 0:
         status_lines.append(
-            f"📈 LLM-вызовы: {stats['total_calls']} (avg {stats['avg_latency_ms']:.0f}ms, "
+            f"📈 LLM-вызовы: <b>{stats['total_calls']}</b> (avg {stats['avg_latency_ms']:.0f}ms, "
             f"p95 {stats['p95_latency_ms']:.0f}ms, ошибок: {stats['total_errors']})"
         )
 
@@ -717,7 +717,7 @@ async def handle_status_command(message: Message) -> None:
         start = time.monotonic()
         await ask_llm(prompt="ping", system_prompt="reply with: pong")
         latency = (time.monotonic() - start) * 1000
-        status_lines.append(f"🤖 LLM: доступен ({latency:.0f}ms)")
+        status_lines.append(f"🤖 LLM: доступен ✅ ({latency:.0f}ms)")
     except LLMUnavailableError:
         status_lines.append("🤖 LLM: недоступен ❌")
     except Exception:
@@ -731,8 +731,8 @@ async def handle_status_command(message: Message) -> None:
             cursor = await db.execute("SELECT COUNT(*) FROM memories WHERE is_active = 1")
             row = await cursor.fetchone()
             mem_count = row[0] if row else 0
-        status_lines.append(f"💾 Активных воспоминаний: {mem_count}")
+        status_lines.append(f"💾 Активных воспоминаний: <b>{mem_count}</b>")
     except Exception:
         status_lines.append("💾 БД: ошибка доступа ❌")
 
-    await message.answer("\n".join(status_lines))
+    await message.answer("\n".join(status_lines), parse_mode="HTML")

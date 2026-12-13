@@ -3,6 +3,11 @@
 
 Периодически проверяет задачи и события в БД,
 отправляя напоминания владельцу в Telegram.
+
+Анти-спам:
+- каждое напоминание отправляется не чаще одного раза в OVERDUE_REMIND_HOURS
+  для конкретной задачи/события (in-memory трекер, переживает пока бот запущен)
+- «due soon» предупреждение отправляется один раз на задачу
 """
 from __future__ import annotations
 
@@ -24,6 +29,116 @@ _CHECK_INTERVAL = settings.scheduler_check_interval
 _REMIND_BEFORE_MINUTES = settings.scheduler_remind_before_minutes
 # Напоминание о задачах с дедлайном сегодня
 _DUE_SOON_HOURS = 2
+# Как часто повторять уведомление об одной и той же просрочке (часов)
+_OVERDUE_REMIND_HOURS = 24
+# Сколько строк показывать в одном блоке
+_MAX_LINES_PER_BLOCK = 7
+
+# --- Анти-спам трекер: ключ -> unix time последней отправки ---
+_overdue_last_notified: dict[str, float] = {}
+
+
+def _import_local_tz() -> Any:
+    """Возвращает локальный таймзона-aware объект или None."""
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(TIMEZONE)
+    except Exception:
+        return None
+
+
+_LOCAL_TZ = _import_local_tz()
+
+
+def _parse_dt(iso_str: str | None) -> datetime | None:
+    """Парсит ISO-строку в aware datetime (приводит к UTC)."""
+    if not iso_str:
+        return None
+    try:
+        dt = datetime.fromisoformat(iso_str)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except (ValueError, TypeError):
+        return None
+
+
+def _fmt_datetime(iso_str: str | None) -> str:
+    """Форматирует ISO-дату в 'дд.мм чч:мм' (локальная таймзона)."""
+    dt = _parse_dt(iso_str)
+    if dt is None:
+        return "—"
+    if _LOCAL_TZ is not None:
+        dt = dt.astimezone(_LOCAL_TZ)
+    return dt.strftime("%d.%m %H:%M")
+
+
+def _fmt_due(iso_str: str | None) -> str:
+    """Человеческий формат дедлайна: 'сегодня 18:00', 'завтра', 'просрочено на 2 дн.'"""
+    dt = _parse_dt(iso_str)
+    if dt is None:
+        return "без срока"
+    now = datetime.now(timezone.utc)
+    if _LOCAL_TZ is not None:
+        dt_local = dt.astimezone(_LOCAL_TZ)
+        now_local = now.astimezone(_LOCAL_TZ)
+    else:
+        dt_local, now_local = dt, now
+
+    delta = dt_local - now_local
+    days = delta.total_seconds() / 86400
+
+    if delta.total_seconds() < 0:
+        if days <= -1:
+            n = int(-days)
+            return f"🔴 просрочено на {n} " + _plural(n, "день", "дня", "дней")
+        return f"🔴 просрочено ({dt_local.strftime('%d.%m %H:%M')})"
+    if dt_local.date() == now_local.date():
+        return f"🟠 сегодня {dt_local.strftime('%H:%M')}"
+    if (dt_local.date() - now_local.date()).days == 1:
+        return f"🟡 завтра {dt_local.strftime('%H:%M')}"
+    if days <= 7:
+        return f"🟢 через {(dt_local.date() - now_local.date()).days} дн., {dt_local.strftime('%d.%m %H:%M')}"
+    return f"🟢 {dt_local.strftime('%d.%m.%Y %H:%M')}"
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    """Русские склонения: 1 день / 2 дня / 5 дней."""
+    if 1 < n % 100 < 5 and n % 10 != 1:
+        return few
+    if n % 10 == 1:
+        return one
+    return many
+
+
+def _overdue_due_too(iso_str: str | None) -> str:
+    """Насколько просрочена задача (для текста уведомления)."""
+    dt = _parse_dt(iso_str)
+    if dt is None:
+        return ""
+    now = datetime.now(timezone.utc)
+    delta = now - dt
+    hours = delta.total_seconds() / 3600
+    if hours < 24:
+        return f"{int(hours)} ч назад"
+    days = int(delta.total_seconds() / 86400)
+    return f"{days} " + _plural(days, "день", "дня", "дней") + " назад"
+
+
+def _should_notify(key: str, cooldown_hours: float = _OVERDUE_REMIND_HOURS) -> bool:
+    """Анти-спам: можно ли слать уведомление по ключу ещё раз."""
+    import time as _time
+    now = _time.monotonic()
+    last = _overdue_last_notified.get(key)
+    if last is None or (now - last) >= cooldown_hours * 3600:
+        _overdue_last_notified[key] = now
+        return True
+    return False
+
+
+def _mark_notified(key: str) -> None:
+    import time as _time
+    _overdue_last_notified[key] = _time.monotonic()
 
 
 async def _get_upcoming_events(within_minutes: int = 30) -> list[dict[str, Any]]:
@@ -59,7 +174,7 @@ async def _get_overdue_tasks() -> list[dict[str, Any]]:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 """
-                SELECT id, title, description, due_at, priority, project_id
+                SELECT id, title, description, due_at, priority, project_id, created_at
                 FROM tasks
                 WHERE status = 'planned'
                   AND due_at IS NOT NULL
@@ -84,7 +199,7 @@ async def _get_due_soon_tasks(within_hours: int = 2) -> list[dict[str, Any]]:
             db.row_factory = aiosqlite.Row
             cursor = await db.execute(
                 """
-                SELECT id, title, description, due_at, priority, project_id
+                SELECT id, title, description, due_at, priority, project_id, created_at
                 FROM tasks
                 WHERE status = 'planned'
                   AND due_at IS NOT NULL
@@ -102,7 +217,7 @@ async def _get_due_soon_tasks(within_hours: int = 2) -> list[dict[str, Any]]:
 
 
 def _format_time(iso_str: str | None) -> str:
-    """Форматирует ISO-время для отображения."""
+    """Форматирует ISO-время для отображения (оставлено для совместимости)."""
     if not iso_str:
         return "?"
     try:
@@ -112,49 +227,96 @@ def _format_time(iso_str: str | None) -> str:
         return iso_str
 
 
+def _prio_emoji(priority: Any) -> str:
+    """Эмодзи приоритета: 🔴 высокий, 🟡 средний, 🟢 низкий."""
+    try:
+        p = int(priority)
+    except (TypeError, ValueError):
+        return ""
+    if p >= 4:
+        return "🔴"
+    if p == 3:
+        return "🟡"
+    return "🟢"
+
+
 async def check_and_notify(bot) -> str | None:
     """
     Проверяет события и задачи, возвращает текст напоминания или None.
+
+    Каждое уведомление не повторяется чаще раза в _OVERDUE_REMIND_HOURS.
     """
     messages: list[str] = []
 
-    # События прямо сейчас / в ближайшие 15 минут
+    # --- События прямо сейчас / в ближайшие N минут ---
     events = await _get_upcoming_events(within_minutes=_REMIND_BEFORE_MINUTES)
     if events:
-        lines = ["📅 Ближайшие события:"]
-        for ev in events[:5]:
-            time_str = _format_time(ev.get("start_at"))
-            lines.append(f"  • {ev['title']} — {time_str}")
+        lines = ["📅 <b>События прямо сейчас:</b>"]
+        shown = 0
+        for ev in events[:_MAX_LINES_PER_BLOCK]:
+            key = f"event:{ev['id']}:{ev.get('start_at')}"
+            if not _should_notify(key, cooldown_hours=12):
+                continue
+            time_str = _fmt_datetime(ev.get("start_at"))
+            lines.append(f"• <b>{ev['title']}</b> — {time_str}")
             if ev.get("location"):
-                lines.append(f"    📍 {ev['location']}")
+                lines.append(f"   📍 {ev['location']}")
+            shown += 1
+        hidden = len(events) - shown
+        if hidden > 0:
+            lines.append(f"<i>…и ещё {hidden}</i>")
         messages.append("\n".join(lines))
 
-    # Задачи с дедлайном в ближайшие 2 часа
+    # --- Задачи с дедлайном в ближайшие 2 часа ---
     due_tasks = await _get_due_soon_tasks(within_hours=_DUE_SOON_HOURS)
     if due_tasks:
-        lines = ["⏰ Задачи с дедлайном:"]
-        for task in due_tasks[:5]:
-            time_str = _format_time(task.get("due_at"))
-            lines.append(f"  • {task['title']} — до {time_str}")
+        lines = ["⏰ <b>Скоро дедлайн:</b>"]
+        for task in due_tasks[:_MAX_LINES_PER_BLOCK]:
+            due_str = _fmt_due(task.get("due_at"))
+            prio = _prio_emoji(task.get("priority"))
+            lines.append(f"{prio} #{task['id']} {task['title']} — {due_str}")
+
         messages.append("\n".join(lines))
 
-    # Просроченные задачи
+    # --- Просроченные задачи (с анти-спамом) ---
     overdue = await _get_overdue_tasks()
     if overdue:
-        lines = ["🚨 Просроченные задачи:"]
-        for task in overdue[:5]:
-            time_str = _format_time(task.get("due_at"))
-            lines.append(f"  • {task['title']} — было на {time_str}")
-        messages.append("\n".join(lines))
+        fresh: list[str] = []
+        skipped = 0
+        for task in overdue[:_MAX_LINES_PER_BLOCK]:
+            # анти-спам по id+due_at: если уже слали за эту же просрочку недавно — пропускаем
+            key = f"overdue:{task['id']}:{task.get('due_at')}"
+            import time as _time
+            now = _time.monotonic()
+            last = _overdue_last_notified.get(key)
+            if last is not None and (now - last) < _OVERDUE_REMIND_HOURS * 3600:
+                skipped += 1
+                continue
+            _overdue_last_notified[key] = now
 
-    # Повторяющиеся события
+            due_str = _fmt_due(task.get("due_at"))
+            overdue_str = _overdue_due_too(task.get("due_at"))
+            created_str = _fmt_datetime(task.get("created_at"))
+            prio = _prio_emoji(task.get("priority"))
+            fresh.append(
+                f"{prio} #{task['id']} <b>{task['title']}</b>\n"
+                f"   дедлайн: {due_str} · просрочено на {overdue_str}\n"
+                f"   <i>создана: {created_str}</i>"
+            )
+        if fresh:
+            header = "🚨 <b>Просроченные задачи:</b>"
+            if skipped:
+                header += f" <i>(без изменений: {skipped})</i>"
+            messages.append(header + "\n" + "\n".join(fresh))
+
+    # --- Повторяющиеся события ---
     try:
         from app.database.recurring import get_due_recurring_events, advance_recurring_event
         due_recurring = await get_due_recurring_events()
         if due_recurring:
-            lines = ["🔁 Повторяющиеся события:"]
-            for ev in due_recurring[:5]:
-                lines.append(f"  • {ev['title']} ({ev['recurrence']})")
+            lines = ["🔁 <b>Повторяющиеся события:</b>"]
+            for ev in due_recurring[:_MAX_LINES_PER_BLOCK]:
+                lines.append(f"• {ev['title']} <i>({ev['recurrence']})</i>")
                 await advance_recurring_event(ev["id"])
             messages.append("\n".join(lines))
     except Exception:
@@ -178,7 +340,7 @@ async def reminder_loop(bot) -> None:
             text = await check_and_notify(bot)
             if text:
                 from app.utils.tg_safe import safe_send_message
-                sent = await safe_send_message(bot, ADMIN_ID, text)
+                sent = await safe_send_message(bot, ADMIN_ID, text, parse_mode="HTML")
                 if sent:
                     logger.info("Scheduler: отправлено напоминание")
         except asyncio.CancelledError:
