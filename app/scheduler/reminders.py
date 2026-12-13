@@ -162,8 +162,10 @@ async def reminder_loop(bot) -> None:
         try:
             text = await check_and_notify(bot)
             if text:
-                await bot.send_message(chat_id=ADMIN_ID, text=text)
-                logger.info("Scheduler: отправлено напоминание")
+                from app.utils.tg_safe import safe_send_message
+                sent = await safe_send_message(bot, ADMIN_ID, text)
+                if sent:
+                    logger.info("Scheduler: отправлено напоминание")
         except asyncio.CancelledError:
             logger.info("Scheduler: остановлен")
             raise

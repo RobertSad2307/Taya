@@ -7,6 +7,7 @@
 делается через .env (LLM_BASE_URL, LLM_MODEL_NAME, ...),
 без правки кода.
 """
+import time
 from typing import Protocol
 
 from openai import AsyncOpenAI
@@ -123,15 +124,19 @@ async def ask_llm(
         Множитель задержки между повторами.
     """
     import asyncio
+    from app.utils.metrics import llm_stats
 
     last_error: Exception | None = None
 
     for attempt in range(max_retries + 1):
+        start = time.monotonic()
         try:
             result = await get_provider().complete(prompt, system_prompt)
+            llm_stats.record_call((time.monotonic() - start) * 1000)
             return result
         except LLMUnavailableError as e:
             last_error = e
+            llm_stats.record_error()
             if attempt < max_retries:
                 delay = backoff_base ** (attempt + 1)
                 logger.warning(

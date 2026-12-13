@@ -1,7 +1,9 @@
 """Telegram-хендлеры: приём сообщений от владельца."""
 from __future__ import annotations
 
+import json
 import time
+from datetime import datetime
 
 from aiogram import Router
 from aiogram.types import Message
@@ -46,6 +48,15 @@ async def receive_message(message: Message) -> None:
         if stripped == "/tasks":
             await handle_tasks_command(message)
             return
+        if stripped == "/projects":
+            await handle_projects_command(message)
+            return
+        if stripped == "/events":
+            await handle_events_command(message)
+            return
+        if stripped == "/export":
+            await handle_export_command(message)
+            return
         if stripped.startswith("/add "):
             await handle_add_task_command(message, stripped[5:].strip())
             return
@@ -75,6 +86,9 @@ async def handle_help_command(message: Message) -> None:
         "• /status — диагностика бота\n"
         "• /help — эта справка\n"
         "• /tasks — список активных задач\n"
+        "• /projects — список активных проектов\n"
+        "• /events — ближайшие события\n"
+        "• /export — выгрузка всех данных в JSON\n"
         "• /add <название> — быстрое добавление задачи\n"
         "• /done <id> — завершить задачу\n\n"
         "Что я умею:\n"
@@ -148,6 +162,89 @@ async def handle_done_command(message: Message, task_id_str: str) -> None:
         await message.answer(f"Не удалось завершить задачу #{task_id}.")
 
 
+async def handle_projects_command(message: Message) -> None:
+    """Команда /projects — список активных проектов."""
+    from app.database.projects import get_projects
+
+    projects = await get_projects()
+    active = [p for p in projects if p["status"] in ("planned", "in_progress", "waiting")]
+
+    if not active:
+        await message.answer("📁 Активных проектов нет.")
+        return
+
+    lines = ["📁 Активные проекты:"]
+    for p in active[:15]:
+        prio = "🔴" if p["priority"] >= 4 else "🟡" if p["priority"] == 3 else "🟢"
+        lines.append(f"  {prio} #{p['id']} {p['title']} ({p['status']})")
+
+    if len(active) > 15:
+        lines.append(f"  ... и ещё {len(active) - 15}")
+
+    await message.answer("\n".join(lines))
+
+
+async def handle_events_command(message: Message) -> None:
+    """Команда /events — ближайшие события."""
+    from app.database.events import get_events
+
+    events = await get_events(limit=100)
+
+    # Показываем будущие события (start_at в будущем или NULL)
+    now = datetime.now().isoformat(timespec="seconds")
+    upcoming = [e for e in events if e["start_at"] is None or e["start_at"] >= now]
+
+    if not upcoming:
+        await message.answer("📅 Ближайших событий нет.")
+        return
+
+    lines = ["📅 Ближайшие события:"]
+    for e in upcoming[:10]:
+        when = e["start_at"] or "без даты"
+        loc = f" — {e['location']}" if e.get("location") else ""
+        lines.append(f"  • {when}: {e['title']}{loc}")
+
+    if len(upcoming) > 10:
+        lines.append(f"  ... и ещё {len(upcoming) - 10}")
+
+    await message.answer("\n".join(lines))
+
+
+async def handle_export_command(message: Message) -> None:
+    """Команда /export — выгрузка всех данных в JSON-файл."""
+    import aiosqlite
+    from app.database.db import DB_PATH
+
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            db.row_factory = aiosqlite.Row
+
+            export_data: dict = {"exported_at": datetime.now().isoformat()}
+
+            for table in ("memories", "tasks", "projects", "events"):
+                cursor = await db.execute(f"SELECT * FROM {table}")
+                rows = await cursor.fetchall()
+                export_data[table] = [dict(row) for row in rows]
+
+        filename = f"taya_export_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
+        filepath = f"G:/Taya/workspace/{filename}"
+
+        with open(filepath, "w", encoding="utf-8") as f:
+            json.dump(export_data, f, ensure_ascii=False, indent=2)
+
+        counts = {t: len(v) for t, v in export_data.items() if t != "exported_at"}
+        counts_str = ", ".join(f"{t}: {n}" for t, n in counts.items())
+
+        from aiogram.types import FSInputFile
+        await message.answer_document(
+            FSInputFile(filepath),
+            caption=f"📦 Экспорт данных\n{counts_str}",
+        )
+    except Exception as e:
+        logger.exception("Ошибка экспорта")
+        await message.answer(f"❌ Ошибка экспорта: {e}")
+
+
 async def handle_status_command(message: Message) -> None:
     """Команда /status — диагностика бота."""
     uptime_seconds = time.monotonic() - _start_time
@@ -166,6 +263,14 @@ async def handle_status_command(message: Message) -> None:
         f"🔄 Фоновых задач в очереди: {pending}",
         f"🧠 Кэш интентов: {len(intent_cache)} записей",
     ]
+
+    from app.utils.metrics import llm_stats
+    stats = llm_stats.summary()
+    if stats["total_calls"] > 0:
+        status_lines.append(
+            f"📈 LLM-вызовы: {stats['total_calls']} (avg {stats['avg_latency_ms']:.0f}ms, "
+            f"p95 {stats['p95_latency_ms']:.0f}ms, ошибок: {stats['total_errors']})"
+        )
 
     # Проверка доступности LLM
     try:
