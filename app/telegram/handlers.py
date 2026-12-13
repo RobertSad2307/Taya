@@ -53,7 +53,7 @@ async def receive_message(message: Message) -> None:
         logger.warning("Отклонён посторонний пользователь: %s", user.id)
         return
 
-    global _import_mode, _pending_input_mode
+    global _import_mode, _pending_input_mode, _message_count
 
     # Команда отмены любого режима ожидания
     if message.text:
@@ -129,6 +129,24 @@ async def receive_message(message: Message) -> None:
         if stripped == "/summary":
             await handle_summary_command(message)
             return
+        if stripped == "/del_all_tasks":
+            await handle_delete_all_tasks_command(message)
+            return
+        if stripped.startswith("/del_task "):
+            await handle_delete_task_command(message, stripped[10:].strip())
+            return
+        if stripped == "/del_all_projects":
+            await handle_delete_all_projects_command(message)
+            return
+        if stripped.startswith("/del_project "):
+            await handle_delete_project_command(message, stripped[13:].strip())
+            return
+        if stripped == "/schedule":
+            await handle_schedule_command(message)
+            return
+        if stripped.startswith("/schedule_add "):
+            await handle_add_schedule_command(message, stripped[14:].strip())
+            return
 
     # Обработка файла в режиме импорта
     if message.document and _import_mode:
@@ -159,6 +177,12 @@ async def receive_message(message: Message) -> None:
                 "📥 Режим импорта включён.\n"
                 "Отправь JSON-файл экспорта следующим сообщением."
             )
+        elif mode == "delete_task":
+            await handle_delete_task_command(message, text)
+        elif mode == "delete_project":
+            await handle_delete_project_command(message, text)
+        elif mode == "add_schedule":
+            await handle_add_schedule_command(message, text)
         return
 
     if not message.text:
@@ -243,6 +267,70 @@ async def handle_add_task_command(message: Message, title: str) -> None:
 
     task_id = await create_task(title=title, priority=3)
     await message.answer(f"✅ Задача #{task_id} добавлена: {title}")
+
+
+async def handle_delete_task_command(message: Message, task_id_str: str) -> None:
+    """Команда /del_task <id> — удалить задачу из базы данных."""
+    from app.database.tasks import delete_task
+
+    if not task_id_str:
+        await message.answer("Использование: /del_task <id задачи>")
+        return
+
+    try:
+        task_id = int(task_id_str)
+    except ValueError:
+        await message.answer("ID задачи должен быть числом. Пример: /del_task 5")
+        return
+
+    deleted = await delete_task(task_id)
+    if deleted:
+        await message.answer(f"🗑 Задача #{task_id} удалена из базы.")
+    else:
+        await message.answer(f"🤔 Задача #{task_id} не найдена.")
+
+
+async def handle_delete_all_tasks_command(message: Message) -> None:
+    """Команда /del_all_tasks — удалить все задачи."""
+    from app.database.tasks import delete_all_tasks
+
+    count = await delete_all_tasks()
+    if count > 0:
+        await message.answer(f"🗑 Удалено задач: <b>{count}</b>\nТеперь база чиста! ✨", parse_mode="HTML")
+    else:
+        await message.answer("🤷 Задач и так нет — удалять нечего.")
+
+
+async def handle_delete_project_command(message: Message, project_id_str: str) -> None:
+    """Команда /del_project <id> — удалить проект."""
+    from app.database.projects import delete_project
+
+    if not project_id_str:
+        await message.answer("Использование: /del_project <id проекта>")
+        return
+
+    try:
+        project_id = int(project_id_str)
+    except ValueError:
+        await message.answer("ID проекта должен быть числом. Пример: /del_project 3")
+        return
+
+    deleted = await delete_project(project_id)
+    if deleted:
+        await message.answer(f"🗑 Проект #{project_id} удалён из базы.")
+    else:
+        await message.answer(f"🤔 Проект #{project_id} не найден.")
+
+
+async def handle_delete_all_projects_command(message: Message) -> None:
+    """Команда /del_all_projects — удалить все проекты."""
+    from app.database.projects import delete_all_projects
+
+    count = await delete_all_projects()
+    if count > 0:
+        await message.answer(f"🗑 Удалено проектов: <b>{count}</b>\nТеперь база чиста! ✨", parse_mode="HTML")
+    else:
+        await message.answer("🤷 Проектов и так нет — удалять нечего.")
 
 
 async def handle_done_command(message: Message, task_id_str: str) -> None:
@@ -682,6 +770,126 @@ async def handle_import_file(message: Message) -> None:
     except Exception as e:
         logger.exception("Ошибка импорта файла")
         await message.answer(f"❌ Ошибка импорта: {e}")
+
+
+async def handle_schedule_command(message: Message) -> None:
+    """Команда /schedule — показать расписание на сегодня или всё."""
+    from app.database.schedule import get_today_schedule, get_schedule, DAYS_RU
+
+    try:
+        # Пытаемся распарсить аргумент как день недели
+        args = message.text.split(maxsplit=1)[1].strip().lower() if len(message.text.split()) > 1 else None
+        
+        day_map = {"понедельник": 1, "пн": 1, "вторник": 2, "вт": 2, "среда": 3, "ср": 3,
+                   "четверг": 4, "чт": 4, "пятница": 5, "пт": 5, "суббота": 6, "сб": 6,
+                   "воскресенье": 7, "вс": 7, "сегодня": 0}
+
+        if args and args in day_map:
+            day = day_map[args]
+            if day == 0:  # сегодня
+                schedule = await get_today_schedule()
+                day_name = DAYS_RU[__import__('datetime').datetime.now().isoweekday()]
+            else:
+                schedule = await get_schedule(day_of_week=day)
+                day_name = DAYS_RU[day]
+        else:
+            schedule = await get_schedule()
+            day_name = None
+
+        if not schedule:
+            await message.answer("📅 Расписание пусто. Добавь занятия:\n/schedule_add <день> <время> <предмет>")
+            return
+
+        if day_name:
+            lines = [f"📅 <b>Расписание: {day_name}</b>"]
+        else:
+            lines = ["📅 <b>Всё расписание:</b>"]
+
+        current_day = None
+        for cls in schedule:
+            day = cls["day_of_week"]
+            if day_name is None and day != current_day:
+                current_day = day
+                lines.append(f"\n<b>{DAYS_RU[day]}:</b>")
+            
+            time_range = f"{cls['start_time']}–{cls['end_time']}"
+            subject = cls["subject"]
+            classroom = f" 📍 {cls['classroom']}" if cls.get("classroom") else ""
+            teacher = f" 👤 {cls['teacher']}" if cls.get("teacher") else ""
+            lines.append(f"• {time_range} <b>{subject}</b>{classroom}{teacher}")
+
+        await message.answer("\n".join(lines), parse_mode="HTML")
+
+    except Exception as e:
+        logger.exception("Ошибка расписания")
+        await message.answer(f"❌ Ошибка: {e}")
+
+
+async def handle_add_schedule_command(message: Message, args: str) -> None:
+    """Команда /schedule_add <день> <время> <предмет> — добавить занятие."""
+    from app.database.schedule import add_class
+
+    if not args:
+        await message.answer(
+            "Использование: /schedule_add <день> <время> <предмет>\n"
+            "Пример: /schedule_add пн 09:00 Математика\n"
+            "Или: /schedule_add 1 09:00 Математика 101 Иванова"
+        )
+        return
+
+    parts = args.split()
+    if len(parts) < 3:
+        await message.answer(
+            "Использование: /schedule_add <день> <время> <предмет>\n"
+            "Пример: /schedule_add пн 09:00 Математика"
+        )
+        return
+
+    # Парсим день
+    day_str = parts[0].lower()
+    day_map = {"понедельник": 1, "пн": 1, "вторник": 2, "вт": 2, "среда": 3, "ср": 3,
+               "четверг": 4, "чт": 4, "пятница": 5, "пт": 5, "суббота": 6, "сб": 6,
+               "воскресенье": 7, "вс": 7}
+    
+    if day_str in day_map:
+        day = day_map[day_str]
+    else:
+        try:
+            day = int(day_str)
+            if not 1 <= day <= 7:
+                raise ValueError
+        except ValueError:
+            await message.answer("❌ Неверный день. Укажи: пн/вт/ср/чт/пт/сб/вс или 1-7")
+            return
+
+    # Парсим время
+    time_str = parts[1]
+    if ":" not in time_str:
+        await message.answer("❌ Неверное время. Формат: ЧЧ:ММ (например 09:00)")
+        return
+
+    # Остальное — предмет (+ аудитория, преподаватель)
+    subject = parts[2]
+    classroom = parts[3] if len(parts) > 3 else None
+    teacher = parts[4] if len(parts) > 4 else None
+
+    try:
+        class_id = await add_class(
+            day_of_week=day,
+            start_time=time_str,
+            end_time="",  # пока пусто, можно дополнить
+            subject=subject,
+            classroom=classroom,
+            teacher=teacher,
+        )
+        await message.answer(
+            f"✅ Занание #{class_id} добавлено в расписание!\n"
+            f"📅 {DAYS_RU[day]} {time_str} — <b>{subject}</b>\n"
+            f"📋 /schedule — посмотреть всё расписание",
+            parse_mode="HTML"
+        )
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: {e}")
 
 
 async def handle_status_command(message: Message) -> None:

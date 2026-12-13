@@ -88,6 +88,22 @@ async def get_project_by_id(project_id: int) -> dict[str, Any] | None:
         return dict(row) if row else None
 
 
+async def delete_project(project_id: int) -> bool:
+    """Удаляет проект из базы данных."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def delete_all_projects() -> int:
+    """Удаляет все проекты. Возвращает количество удалённых."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute("DELETE FROM projects")
+        await db.commit()
+        return cursor.rowcount
+
+
 async def update_project(
     project_id: int,
     title: str | None = None,

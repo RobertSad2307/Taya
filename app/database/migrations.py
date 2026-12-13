@@ -236,6 +236,31 @@ async def _migration_7(db: aiosqlite.Connection) -> None:
     """)
 
 
+@migration(8, "class_schedule")
+async def _migration_8(db: aiosqlite.Connection) -> None:
+    """Добавляет таблицу расписания занятий."""
+
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS class_schedule (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            day_of_week INTEGER NOT NULL,  -- 1=Пн, 2=Вт, ..., 7=Вс
+            start_time TEXT NOT NULL,       -- 'HH:MM'
+            end_time TEXT NOT NULL,          -- 'HH:MM'
+            subject TEXT NOT NULL,
+            classroom TEXT,
+            teacher TEXT,
+            is_active INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_schedule_day
+        ON class_schedule(day_of_week, start_time)
+        WHERE is_active = 1
+    """)
+
+
 @migration(6, "recurring_events")
 async def _migration_6(db: aiosqlite.Connection) -> None:
     """Добавляет поддержку повторяющихся событий."""

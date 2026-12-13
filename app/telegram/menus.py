@@ -42,10 +42,13 @@ def get_main_menu() -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(text="📅 События", callback_data="menu:events"),
-            InlineKeyboardButton(text="🧠 Память", callback_data="menu:memory"),
+            InlineKeyboardButton(text="🎓 Расписание", callback_data="menu:schedule"),
         ],
         [
+            InlineKeyboardButton(text="🧠 Память", callback_data="menu:memory"),
             InlineKeyboardButton(text="📊 Статистика", callback_data="menu:stats"),
+        ],
+        [
             InlineKeyboardButton(text="⚙️ Диагностика", callback_data="menu:diag"),
         ],
     ]
@@ -59,6 +62,8 @@ def get_tasks_menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="📋 Показать активные", callback_data="tasks:list")],
         [InlineKeyboardButton(text="➕ Добавить задачу", callback_data="tasks:add_prompt")],
         [InlineKeyboardButton(text="✅ Завершить задачу", callback_data="tasks:done_prompt")],
+        [InlineKeyboardButton(text="🗑 Удалить задачу", callback_data="tasks:delete_prompt")],
+        [InlineKeyboardButton(text="💥 Удалить ВСЕ задачи", callback_data="tasks:delete_all")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
@@ -70,6 +75,8 @@ def get_projects_menu() -> InlineKeyboardMarkup:
     keyboard = [
         [InlineKeyboardButton(text="📋 Показать активные", callback_data="projects:list")],
         [InlineKeyboardButton(text="➕ Добавить проект", callback_data="projects:add_prompt")],
+        [InlineKeyboardButton(text="🗑 Удалить проект", callback_data="projects:delete_prompt")],
+        [InlineKeyboardButton(text="💥 Удалить ВСЕ проекты", callback_data="projects:delete_all")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
@@ -120,6 +127,19 @@ def get_diag_menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="💾 Бэкап БД", callback_data="diag:backup")],
         [InlineKeyboardButton(text="📦 Экспорт", callback_data="diag:export")],
         [InlineKeyboardButton(text="📥 Импорт", callback_data="diag:import_prompt")],
+        [InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main")],
+    ]
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
+# --- Меню расписания ---
+def get_schedule_menu() -> InlineKeyboardMarkup:
+    """Меню расписания занятий."""
+    keyboard = [
+        [InlineKeyboardButton(text="📅 Сегодня", callback_data="schedule:today")],
+        [InlineKeyboardButton(text="📋 Всё расписание", callback_data="schedule:all")],
+        [InlineKeyboardButton(text="➕ Добавить занятие", callback_data="schedule:add_prompt")],
+        [InlineKeyboardButton(text="🗑 Очистить расписание", callback_data="schedule:clear")],
         [InlineKeyboardButton(text="🔙 Назад", callback_data="menu:main")],
     ]
     return InlineKeyboardMarkup(inline_keyboard=keyboard)
@@ -183,6 +203,12 @@ async def handle_menu_category(callback: CallbackQuery) -> None:
         await callback.message.edit_text(
             "⚙️ Меню диагностики:",
             reply_markup=get_diag_menu(),
+        )
+    elif category == "schedule":
+        await callback.message.edit_text(
+            "🎓 <b>Расписание занятий</b>",
+            reply_markup=get_schedule_menu(),
+            parse_mode="HTML"
         )
 
     await callback.answer()
@@ -367,4 +393,106 @@ async def handle_diag_import_prompt(callback: CallbackQuery) -> None:
         "📥 Отправь мне JSON-файл экспорта следующим сообщением.",
         reply_markup=None,
     )
+    await callback.answer()
+
+
+# --- Удаление задач ---
+@router.callback_query(F.data == "tasks:delete_prompt")
+async def handle_tasks_delete_prompt(callback: CallbackQuery) -> None:
+    """Запрос на удаление задачи по ID."""
+    _set_input_mode("delete_task", None)
+    await callback.message.edit_text(
+        "🗑 Отправь мне ID задачи, которую нужно удалить.\n\n(или /cancel — отмена)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "tasks:delete_all")
+async def handle_tasks_delete_all(callback: CallbackQuery) -> None:
+    """Удалить все задачи."""
+    from app.telegram.handlers import handle_delete_all_tasks_command
+    await handle_delete_all_tasks_command(callback.message)
+    await callback.answer()
+
+
+# --- Удаление проектов ---
+@router.callback_query(F.data == "projects:delete_prompt")
+async def handle_projects_delete_prompt(callback: CallbackQuery) -> None:
+    """Запрос на удаление проекта по ID."""
+    _set_input_mode("delete_project", None)
+    await callback.message.edit_text(
+        "🗑 Отправь мне ID проекта, который нужно удалить.\n\n(или /cancel — отмена)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "projects:delete_all")
+async def handle_projects_delete_all(callback: CallbackQuery) -> None:
+    """Удалить все проекты."""
+    from app.telegram.handlers import handle_delete_all_projects_command
+    await handle_delete_all_projects_command(callback.message)
+    await callback.answer()
+
+
+# --- Расписание занятий ---
+@router.callback_query(F.data == "schedule:today")
+async def handle_schedule_today(callback: CallbackQuery) -> None:
+    """Показать расписание на сегодня."""
+    from app.telegram.handlers import handle_schedule_command
+    # Создаём фиктивное сообщение с командой /schedule сегодня
+    from aiogram.types import Message
+    fake_message = Message(
+        message_id=callback.message.message_id,
+        date=callback.message.date,
+        chat=callback.message.chat,
+        from_user=callback.message.from_user,
+        text="/schedule сегодня"
+    )
+    await handle_schedule_command(fake_message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "schedule:all")
+async def handle_schedule_all(callback: CallbackQuery) -> None:
+    """Показать всё расписание."""
+    from app.telegram.handlers import handle_schedule_command
+    from aiogram.types import Message
+    fake_message = Message(
+        message_id=callback.message.message_id,
+        date=callback.message.date,
+        chat=callback.message.chat,
+        from_user=callback.message.from_user,
+        text="/schedule"
+    )
+    await handle_schedule_command(fake_message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "schedule:add_prompt")
+async def handle_schedule_add_prompt(callback: CallbackQuery) -> None:
+    """Запрос на добавление занятия."""
+    _set_input_mode("add_schedule", None)
+    await callback.message.edit_text(
+        "📅 Отправь мне занятие в формате:\n"
+        "<день> <время> <предмет> [аудитория] [преподаватель]\n\n"
+        "Пример:\n"
+        "пн 09:00 Математика 101 Иванова\n\n"
+        "(или /cancel — отмена)",
+        parse_mode="HTML",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "schedule:clear")
+async def handle_schedule_clear(callback: CallbackQuery) -> None:
+    """Очистить всё расписание."""
+    from app.database.schedule import clear_schedule
+    count = await clear_schedule()
+    if count > 0:
+        await callback.message.answer(f"🗑 Расписание очищено. Удалено занятий: <b>{count}</b>", parse_mode="HTML")
+    else:
+        await callback.message.answer("🤷 Расписание и так пусто.")
     await callback.answer()

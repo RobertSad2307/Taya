@@ -103,6 +103,22 @@ async def update_task_status(task_id: int, new_status: str) -> bool:
         return cursor.rowcount > 0
 
 
+async def delete_task(task_id: int) -> bool:
+    """Удаляет задачу из базы данных."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute("DELETE FROM tasks WHERE id = ?", (task_id,))
+        await db.commit()
+        return cursor.rowcount > 0
+
+
+async def delete_all_tasks() -> int:
+    """Удаляет все задачи. Возвращает количество удалённых."""
+    async with aiosqlite.connect(DB_PATH) as db:
+        cursor = await db.execute("DELETE FROM tasks")
+        await db.commit()
+        return cursor.rowcount
+
+
 async def update_task(
     task_id: int,
     title: str | None = None,
