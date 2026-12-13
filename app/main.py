@@ -74,9 +74,10 @@ async def main():
     # Запускаем healthcheck HTTP-сервер
     health_runner = None
     try:
-        health_runner = await start_health_server(port=8080)
+        from app.core.config import settings as _settings
+        health_runner = await start_health_server(port=_settings.healthcheck_port)
     except OSError:
-        logger.warning("Healthcheck сервер не запущен (порт 8080 занят?)")
+        logger.warning("Healthcheck сервер не запущен (порт занят?)")
 
     # Запускаем scheduler напоминаний как фоновую задачу
     scheduler_task = asyncio.create_task(reminder_loop(bot))

@@ -46,6 +46,13 @@ class Settings(BaseSettings):
     # --- Память ---
     memory_dedup_threshold: float = Field(0.96, alias="MEMORY_DEDUP_THRESHOLD")
 
+    # --- Scheduler ---
+    scheduler_check_interval: int = Field(60, alias="SCHEDULER_CHECK_INTERVAL")
+    scheduler_remind_before_minutes: int = Field(15, alias="SCHEDULER_REMIND_BEFORE_MINUTES")
+
+    # --- Healthcheck ---
+    healthcheck_port: int = Field(8080, alias="HEALTHCHECK_PORT")
+
     @field_validator("llm_temperature")
     @classmethod
     def _check_temperature(cls, value: float) -> float:

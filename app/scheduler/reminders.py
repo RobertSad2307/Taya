@@ -16,10 +16,12 @@ from app.core.config import ADMIN_ID, TIMEZONE
 from app.core.logger import logger
 from app.database.db import DB_PATH
 
-# Интервал проверки (в секундах)
-_CHECK_INTERVAL = 60
-# Напоминание за N минут до события
-_REMIND_BEFORE_MINUTES = 15
+from app.core.config import settings
+
+# Интервал проверки (в секундах) — настраивается через .env
+_CHECK_INTERVAL = settings.scheduler_check_interval
+# Напоминание за N минут до события — настраивается через .env
+_REMIND_BEFORE_MINUTES = settings.scheduler_remind_before_minutes
 # Напоминание о задачах с дедлайном сегодня
 _DUE_SOON_HOURS = 2
 
