@@ -36,6 +36,7 @@ router.message.middleware(TimingMiddleware())
 _start_time: float = time.monotonic()
 _message_count: int = 0
 _import_mode: bool = False
+_pending_input_mode: str | None = None  # режим ожидания ввода от inline-кнопок
 
 
 @router.message()
@@ -51,6 +52,16 @@ async def receive_message(message: Message) -> None:
     if user.id != ADMIN_ID:
         logger.warning("Отклонён посторонний пользователь: %s", user.id)
         return
+
+    global _import_mode, _pending_input_mode
+
+    # Команда отмены любого режима ожидания
+    if message.text:
+        stripped = message.text.strip()
+        if stripped == "/cancel":
+            _pending_input_mode = None
+            await message.answer("❌ Отменено.")
+            return
 
     # Команды диагностики, помощи и быстрого управления
     if message.text:
@@ -120,10 +131,34 @@ async def receive_message(message: Message) -> None:
             return
 
     # Обработка файла в режиме импорта
-    global _import_mode
     if message.document and _import_mode:
         _import_mode = False
         await handle_import_file(message)
+        return
+
+    # Режимы ожидания ввода (установлены inline-кнопками меню)
+    if _pending_input_mode and message.text:
+        mode = _pending_input_mode
+        _pending_input_mode = None  # сбрасываем сразу — одноразовый режим
+        text = message.text.strip()
+        if mode == "add_task":
+            await handle_add_task_command(message, text)
+        elif mode == "done_task":
+            await handle_done_command(message, text)
+        elif mode == "search":
+            await handle_search_command(message, text)
+        elif mode == "forget":
+            await handle_forget_command(message, text)
+        elif mode == "remember":
+            await handle_remember_command(message, text)
+        elif mode == "repeat_event":
+            await handle_repeat_command(message, text)
+        elif mode == "import":
+            _import_mode = True
+            await message.answer(
+                "📥 Режим импорта включён.\n"
+                "Отправь JSON-файл экспорта следующим сообщением."
+            )
         return
 
     if not message.text:
@@ -132,7 +167,6 @@ async def receive_message(message: Message) -> None:
         )
         return
 
-    global _message_count
     _message_count += 1
     logger.info("Получено новое сообщение от владельца (#%d)", _message_count)
 

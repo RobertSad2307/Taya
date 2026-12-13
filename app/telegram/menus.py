@@ -22,7 +22,14 @@ from aiogram.filters import Command
 from app.core.config import ADMIN_ID
 from app.core.logger import logger
 
+import app.telegram.handlers as _handlers
+
 router = Router()
+
+
+def _set_input_mode(mode: str, prompt: str) -> None:
+    """Устанавливает режим ожидания ввода и редактирует сообщение-меню."""
+    _handlers._pending_input_mode = mode
 
 
 # --- Главное меню ---
@@ -181,28 +188,183 @@ async def handle_menu_category(callback: CallbackQuery) -> None:
     await callback.answer()
 
 
-# --- Заглушки для действий (потом интегрируем с реальными хендлерами) ---
+# --- Обработчики действий для задач ---
 @router.callback_query(F.data == "tasks:list")
 async def handle_tasks_list(callback: CallbackQuery) -> None:
     """Показать активные задачи."""
     from app.telegram.handlers import handle_tasks_command
-
-    # Создаём фиктивное сообщение для вызова хендлера
-    # В реальном aiogram это нужно делать через state machine
-    await callback.message.edit_text("📝 Загружаю задачи...", reply_markup=None)
-    # TODO: интегрировать с реальным хендлером задач
-    await callback.answer("Задачи загружены")
+    await handle_tasks_command(callback.message)
+    await callback.answer()
 
 
 @router.callback_query(F.data == "tasks:add_prompt")
 async def handle_tasks_add_prompt(callback: CallbackQuery) -> None:
     """Запрос на добавление задачи."""
+    _set_input_mode("add_task", None)
     await callback.message.edit_text(
-        "✏️ Отправь мне название задачи следующим сообщением.",
+        "✏️ Отправь мне название задачи следующим сообщением.\n\n(или /cancel — отмена)",
         reply_markup=None,
     )
-    # TODO: установить состояние FSM для ожидания задачи
     await callback.answer()
 
 
-# ... остальные обработчики будут добавлены при интеграции ...
+@router.callback_query(F.data == "tasks:done_prompt")
+async def handle_tasks_done_prompt(callback: CallbackQuery) -> None:
+    """Запрос на завершение задачи."""
+    _set_input_mode("done_task", None)
+    await callback.message.edit_text(
+        "✅ Отправь мне ID задачи, которую нужно завершить.\n\n(или /cancel — отмена)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+# --- Обработчики действий для проектов ---
+@router.callback_query(F.data == "projects:list")
+async def handle_projects_list(callback: CallbackQuery) -> None:
+    """Показать активные проекты."""
+    from app.telegram.handlers import handle_projects_command
+    await handle_projects_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "projects:add_prompt")
+async def handle_projects_add_prompt(callback: CallbackQuery) -> None:
+    """Запрос на добавление проекта."""
+    _set_input_mode("add_task", None)  # через общий режим создания записи
+    await callback.message.edit_text(
+        "📁 Функция добавления проектов через кнопки будет доступна позже.\n"
+        "Сейчас используй команду для управления проектами.",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+# --- Обработчики действий для событий ---
+@router.callback_query(F.data == "events:list")
+async def handle_events_list(callback: CallbackQuery) -> None:
+    """Показать ближайшие события."""
+    from app.telegram.handlers import handle_events_command
+    await handle_events_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "events:add_prompt")
+async def handle_events_add_prompt(callback: CallbackQuery) -> None:
+    """Запрос на добавление события."""
+    _set_input_mode("repeat_event", None)
+    await callback.message.edit_text(
+        "📅 Отправь мне название повторяющегося события.\n\n(например: Еженедельная встреча по понедельникам)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "events:recurring")
+async def handle_events_recurring(callback: CallbackQuery) -> None:
+    """Показать повторяющиеся события."""
+    from app.telegram.handlers import handle_recurring_command
+    await handle_recurring_command(callback.message)
+    await callback.answer()
+
+
+# --- Обработчики действий для памяти ---
+@router.callback_query(F.data == "memory:search_prompt")
+async def handle_memory_search_prompt(callback: CallbackQuery) -> None:
+    """Запрос на поиск в памяти."""
+    _set_input_mode("search", None)
+    await callback.message.edit_text(
+        "🔍 Отправь мне поисковый запрос следующим сообщением.\n\n(или /cancel — отмена)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "memory:tags")
+async def handle_memory_tags(callback: CallbackQuery) -> None:
+    """Показать список тегов."""
+    from app.telegram.handlers import handle_tags_command
+    await handle_tags_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "memory:remember_prompt")
+async def handle_memory_remember_prompt(callback: CallbackQuery) -> None:
+    """Запрос на запоминание факта."""
+    _set_input_mode("remember", None)
+    await callback.message.edit_text(
+        "🧠 Отправь мне факт, который нужно запомнить, следующим сообщением.\n\n(или /cancel — отмена)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "memory:forget_prompt")
+async def handle_memory_forget_prompt(callback: CallbackQuery) -> None:
+    """Запрос на удаление воспоминания."""
+    _set_input_mode("forget", None)
+    await callback.message.edit_text(
+        "🗑 Отправь мне ID воспоминания, которое нужно удалить.\n\n(или /cancel — отмена)",
+        reply_markup=None,
+    )
+    await callback.answer()
+
+
+# --- Обработчики действий для статистики ---
+@router.callback_query(F.data == "stats:db")
+async def handle_stats_db(callback: CallbackQuery) -> None:
+    """Показать статистику БД."""
+    from app.telegram.handlers import handle_stats_command
+    await handle_stats_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "stats:summary")
+async def handle_stats_summary(callback: CallbackQuery) -> None:
+    """Показать сводку."""
+    from app.telegram.handlers import handle_summary_command
+    await handle_summary_command(callback.message)
+    await callback.answer()
+
+
+# --- Обработчики действий для диагностики ---
+@router.callback_query(F.data == "diag:ping")
+async def handle_diag_ping(callback: CallbackQuery) -> None:
+    """Быстрая проверка бота."""
+    await callback.message.answer("🏓 Pong!")
+    await callback.answer()
+
+
+@router.callback_query(F.data == "diag:status")
+async def handle_diag_status(callback: CallbackQuery) -> None:
+    """Показать статус бота."""
+    from app.telegram.handlers import handle_status_command
+    await handle_status_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "diag:backup")
+async def handle_diag_backup(callback: CallbackQuery) -> None:
+    """Бэкап БД."""
+    from app.telegram.handlers import handle_backup_command
+    await handle_backup_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "diag:export")
+async def handle_diag_export(callback: CallbackQuery) -> None:
+    """Экспорт данных."""
+    from app.telegram.handlers import handle_export_command
+    await handle_export_command(callback.message)
+    await callback.answer()
+
+
+@router.callback_query(F.data == "diag:import_prompt")
+async def handle_diag_import_prompt(callback: CallbackQuery) -> None:
+    """Запрос на импорт."""
+    _set_input_mode("import", None)
+    await callback.message.edit_text(
+        "📥 Отправь мне JSON-файл экспорта следующим сообщением.",
+        reply_markup=None,
+    )
+    await callback.answer()
