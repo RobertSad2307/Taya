@@ -23,7 +23,8 @@ _ALL_COMMANDS = [
     "/import", "/add", "/done", "/search", "/forget", "/stats",
     "/backup", "/ping", "/tags", "/tag", "/findtag", "/recurring",
     "/repeat", "/summary", "/del_all_tasks", "/del_task", "/del_all_projects",
-    "/del_project", "/schedule", "/schedule_add", "/cancel", "/menu", "/stop",
+    "/del_project", "/schedule", "/schedule_add", "/class", "/del_class",
+    "/clear_schedule", "/cancel", "/menu", "/stop",
 ]
 
 
@@ -178,8 +179,16 @@ async def receive_message(message: Message) -> None:
             await handle_delete_project_command(message, stripped[13:].strip())
         elif stripped == "/schedule":
             await handle_schedule_command(message)
-        elif stripped.startswith("/schedule_add "):
-            await handle_add_schedule_command(message, stripped[14:].strip())
+        elif stripped.startswith("/schedule_add") or stripped.startswith("/class"):
+            # /class и /schedule_add — один и тот же парсер
+            if stripped.startswith("/class"):
+                await handle_add_schedule_command(message, stripped[7:].strip())
+            else:
+                await handle_add_schedule_command(message, stripped[14:].strip())
+        elif stripped == "/del_class":
+            await handle_delete_class_command(message)
+        elif stripped == "/clear_schedule":
+            await handle_clear_schedule_command(message)
         elif stripped.startswith("/"):
             # Неизвестная команда — подсказываем ближайшую известную
             suggestion = _suggest_command(stripped)
@@ -278,6 +287,9 @@ async def handle_help_command(message: Message) -> None:
         "• /findtag <тег> — поиск воспоминаний по тегу\n"
         "• /schedule — расписание занятий\n"
         "• /schedule_add [день] [время] [предмет] — добавить занятие (текстом)\n"
+        "• /class [день] [время] [предмет] [аудитория] [преп] — то же самое\n"
+        "• /del_class — удалить занятие по ID\n"
+        "• /clear_schedule — очистить всё расписание\n"
         "• /cancel — отменить ввод\n"
         "• /recurring — список повторяющихся событий\n"
         "• /repeat <название> — создать повторяющееся событие\n"
@@ -957,6 +969,55 @@ async def handle_add_schedule_command(message: Message, args: str) -> None:
         )
     except Exception as e:
         await message.answer(f"❌ Ошибка: {e}")
+
+
+async def handle_delete_class_command(message: Message) -> None:
+    """Команда /del_class <id> — удалить занятие из расписания."""
+    from app.database.schedule import delete_class, get_schedule
+
+    # Показываем расписание, чтобы пользователь знал ID
+    schedule = await get_schedule()
+    if not schedule:
+        await message.answer("📅 Расписание пусто — удалять нечего.")
+        return
+
+    lines = []
+    from app.database.schedule import DAYS_RU
+    cur_day = None
+    for cls in schedule:
+        d = cls["day_of_week"]
+        if d != cur_day:
+            cur_day = d
+            lines.append(f"<b>{DAYS_RU[d]}:</b>")
+        lines.append(f"#{cls['id']} • {cls['start_time']} {cls['subject']}")
+
+    # Если ID передан — удаляем
+    text = message.text or ""
+    import re as _re
+    m = _re.search(r"/del_class(?:@\w+)?\s+(\d+)", text, _re.IGNORECASE)
+    if not m:
+        await message.answer(
+            "🗑 Укажи ID занятия:\n/del_class <id>\n\nТекущее расписание:\n" + "\n".join(lines),
+            parse_mode="HTML",
+        )
+        return
+
+    class_id = int(m.group(1))
+    ok = await delete_class(class_id)
+    if ok:
+        await message.answer(f"✅ Занятие #{class_id} удалено.")
+    else:
+        await message.answer(f"❌ Занятие #{class_id} не найдено.\n\nТекущее расписание:\n" + "\n".join(lines), parse_mode="HTML")
+
+
+async def handle_clear_schedule_command(message: Message) -> None:
+    """Команда /clear_schedule — очистить всё расписание."""
+    from app.database.schedule import clear_schedule
+    count = await clear_schedule()
+    if count > 0:
+        await message.answer(f"🗑 Расписание очищено. Удалено занятий: <b>{count}</b>", parse_mode="HTML")
+    else:
+        await message.answer("🤷 Расписание и так пусто.")
 
 
 async def _advance_schedule_wizard(message: Message) -> None:

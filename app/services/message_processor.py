@@ -12,6 +12,7 @@ from app.services.information_saver import save_extracted_information
 from app.services.context_builder import build_context
 from app.services.task_project_manager import handle_management_message
 from app.services.file_manager import handle_file_message, should_handle_file_message
+from app.services.action_executor import handle_llm_action, get_action_instructions
 from app.services.workspace_context import (
     add_conversation_turn,
     build_workspace_context,
@@ -189,18 +190,29 @@ async def process_message(text: str) -> str:
             logger.info("Команда управления обработана")
             return response
 
-        # 3. Обычный разговор.
+        # 3. Обычный разговор + автономные действия Таи.
         memory_context = await build_context(text)
         full_system_prompt = (
             SYSTEM_PROMPT
+            + "\n\n" + get_action_instructions()
             + "\n\nАКТУАЛЬНЫЙ КОНТЕКСТ ИЗ ЛОКАЛЬНОЙ БАЗЫ:\n"
             + memory_context
             + "\n\nРАБОЧЕЕ СОСТОЯНИЕ И НЕДАВНИЙ ДИАЛОГ:\n"
             + workspace_context
         )
 
-        response = await ask_llm(prompt=text, system_prompt=full_system_prompt)
-        response = clean_response(response)
+        raw_response = await ask_llm(prompt=text, system_prompt=full_system_prompt)
+
+        # Если модель решила выполнить действие — исполняем его сразу.
+        action_result = await handle_llm_action(raw_response)
+        if action_result is not None:
+            response = clean_response(action_result)
+            await _save_assistant_response(response)
+            logger.info("Действие Таи выполнено автоматически")
+            start_extraction(text)
+            return response
+
+        response = clean_response(raw_response)
         if not response:
             response = "Хм, модель выдала пустой ответ. Попробуй спросить ещё раз."
 

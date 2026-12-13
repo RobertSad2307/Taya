@@ -49,8 +49,19 @@ MANAGEMENT_WORDS = re.compile(
     r"возобнов\w*|продолж\w*|"
     r"покажи|показать|список|"
     r"какие|какая|какой|"
-    r"привяжи|свяжи|переведи"
+    r"привяжи|свяжи|переведи|"
+    r"расписан\w*|заняти\w*|пар\w*|"
+    r"препод\w*|преподавател\w*|"
+    r"аудitori\w*|аудитори\w*|класс\w*|"
+    r"очисти|очистить|опустош\w*|стёр\w*|стер\w*"
     r")\b",
+    re.IGNORECASE,
+)
+
+# Слова-маркеры запросов о расписании — такие сообщения
+# не должны превращаться в задачи/проекты.
+_SCHEDULE_HINT = re.compile(
+    r"(расписан|заняти|пар[аы]\b|препод|аудитор|очисти расписан|опустоши расписан)",
     re.IGNORECASE,
 )
 
@@ -146,6 +157,10 @@ completed, cancelled.
 
 14. Если команда неполная или неоднозначная, не додумывай.
 Верни наиболее подходящее действие с отсутствующими полями null.
+
+15. Запросы про расписание занятий, пары, преподавателей и аудитории —
+это НЕ задачи и НЕ проекты. Возвращай entity=none, action=none,
+чтобы сообщение обработал автономный исполнитель действий.
 """
 
 
@@ -239,6 +254,11 @@ async def parse_command(message: str) -> dict | None:
         return None
 
     if action not in {"create", "list", "show", "update", "status", "none"}:
+        return None
+
+    # Запросы про расписание не должны превращаться в задачи/проекты —
+    # их обработает автономный исполнитель действий (action_executor).
+    if _SCHEDULE_HINT.search(message):
         return None
 
     if entity == "none" or action == "none":
@@ -744,7 +764,20 @@ async def handle_management_message(message: str) -> str | None:
     """
     Возвращает ответ, если сообщение является командой управления.
     Возвращает None, если это обычное сообщение.
+
+    Сначала проверяется детерминированный парсер расписания (nl_schedule) —
+    он работает без LLM и не зависит от его настроений.
     """
+
+    # 0. Детерминированный парсер расписания — самый быстрый и надёжный путь.
+    try:
+        from app.services.nl_schedule import parse_schedule_message
+        sched = parse_schedule_message(message)
+        if sched is not None:
+            return await _handle_parsed_schedule(sched)
+    except Exception:
+        from app.core.logger import logger
+        logger.exception("Ошибка парсера расписания (не критично, падаем в LLM-путь)")
 
     data = await parse_command(message)
 
@@ -786,3 +819,27 @@ async def handle_management_message(message: str) -> str | None:
             return await update_existing_project(data)
 
     return None
+
+
+async def _handle_parsed_schedule(sched: dict) -> str:
+    """Записывает занятие в расписание по данным детерминированного парсера."""
+    from app.database.schedule import add_class, DAYS_RU
+
+    class_id = await add_class(
+        day_of_week=sched["day"],
+        start_time=sched["start_time"],
+        end_time="",
+        subject=sched["subject"],
+        classroom=sched.get("classroom"),
+        teacher=sched.get("teacher"),
+    )
+    parts = [
+        f"✅ Занятие #{class_id} добавлено в расписание!",
+        f"📅 {DAYS_RU[sched['day']]} • {sched['start_time']} • {sched['subject']}",
+    ]
+    if sched.get("classroom"):
+        parts.append(f"📍 Аудитория: {sched['classroom']}")
+    if sched.get("teacher"):
+        parts.append(f"👤 Преподаватель: {sched['teacher']}")
+    parts.append("📋 /schedule — посмотреть всё расписание")
+    return "\n".join(parts)

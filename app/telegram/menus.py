@@ -499,12 +499,16 @@ def _get_wizard_day_keyboard() -> InlineKeyboardMarkup:
 
 
 def _get_wizard_time_keyboard() -> InlineKeyboardMarkup:
-    """Кнопки выбора времени (08:00–13:00, шаг 1 час) для визарда."""
+    """Кнопки выбора времени (08:00–13:00, шаг 1 час) для визарда.
+
+    callback_data содержит только индекс слота (wiz_time:0..5),
+    без двоеточий в данных — иначе split(':') ломает разбор.
+    """
     slots = _handlers.WIZARD_TIME_SLOTS
     keyboard = [
-        [InlineKeyboardButton(text=t, callback_data=f"schedule:wiz_time:{t}")
-         for t in slots[i:i + 3]]
-        for i in range(0, len(slots), 3)
+        [InlineKeyboardButton(text=t, callback_data=f"schedule:wiz_time:{i}")
+         for i, t in enumerate(slots[j:j + 3], start=j)]
+        for j in range(0, len(slots), 3)
     ]
     keyboard.append([
         InlineKeyboardButton(text="❌ Отмена", callback_data="schedule:wiz_cancel")
@@ -546,7 +550,13 @@ async def handle_wizard_time(callback: CallbackQuery) -> None:
     if _handlers._schedule_wizard is None:
         await callback.answer("⚠️ Визард не активен. Начни заново.", show_alert=False)
         return
-    time_str = callback.data.split(":")[2]
+    # В callback_data — индекс слота, время берём из WIZARD_TIME_SLOTS
+    try:
+        slot_idx = int(callback.data.split(":")[2])
+        time_str = _handlers.WIZARD_TIME_SLOTS[slot_idx]
+    except (ValueError, IndexError):
+        await callback.answer("❌ Неверное время")
+        return
     if time_str not in _handlers.WIZARD_TIME_SLOTS:
         await callback.answer("❌ Неверное время")
         return
