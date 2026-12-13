@@ -73,6 +73,9 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/forget "):
             await handle_forget_command(message, stripped[8:].strip())
             return
+        if stripped == "/stats":
+            await handle_stats_command(message)
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -110,7 +113,8 @@ async def handle_help_command(message: Message) -> None:
         "• /add <название> — быстрое добавление задачи\n"
         "• /done <id> — завершить задачу\n"
         "• /search <запрос> — поиск в воспоминаниях\n"
-        "• /forget <id> — удалить воспоминание\n\n"
+        "• /forget <id> — удалить воспоминание\n"
+        "• /stats — статистика по базе данных\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -275,6 +279,55 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_stats_command(message: Message) -> None:
+    """Команда /stats — статистика по базе данных."""
+    import aiosqlite
+    from app.database.db import DB_PATH
+
+    try:
+        async with aiosqlite.connect(DB_PATH) as db:
+            stats_lines = ["📊 Статистика базы данных:"]
+
+            # Воспоминания по категориям
+            cursor = await db.execute(
+                "SELECT category, COUNT(*) as cnt FROM memories WHERE is_active = 1 GROUP BY category ORDER BY cnt DESC"
+            )
+            rows = await cursor.fetchall()
+            if rows:
+                stats_lines.append("\n🧠 Воспоминания:")
+                for row in rows:
+                    stats_lines.append(f"  {row[0]}: {row[1]}")
+
+            # Задачи по статусам
+            cursor = await db.execute(
+                "SELECT status, COUNT(*) as cnt FROM tasks GROUP BY status ORDER BY cnt DESC"
+            )
+            rows = await cursor.fetchall()
+            if rows:
+                stats_lines.append("\n📝 Задачи:")
+                for row in rows:
+                    stats_lines.append(f"  {row[0]}: {row[1]}")
+
+            # Проекты по статусам
+            cursor = await db.execute(
+                "SELECT status, COUNT(*) as cnt FROM projects GROUP BY status ORDER BY cnt DESC"
+            )
+            rows = await cursor.fetchall()
+            if rows:
+                stats_lines.append("\n📁 Проекты:")
+                for row in rows:
+                    stats_lines.append(f"  {row[0]}: {row[1]}")
+
+            # События
+            cursor = await db.execute("SELECT COUNT(*) FROM events")
+            row = await cursor.fetchone()
+            stats_lines.append(f"\n📅 Событий всего: {row[0] if row else 0}")
+
+        await message.answer("\n".join(stats_lines))
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: {e}")
 
 
 async def handle_search_command(message: Message, query: str) -> None:
