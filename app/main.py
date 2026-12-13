@@ -3,10 +3,16 @@
 Запускает polling с автоматическим восстановлением после
 сетевых сбоев (aiogram сам переподключается, но при долгой
 недоступности сети нужен внешний цикл с backoff).
+
+Защита от двойного запуска: lock-файл с PID. Второй экземпляр
+не стартует — иначе Telegram отклоняет апдейты (Conflict),
+и сообщения пользователя теряются.
 """
 import asyncio
+import os
 import signal
 import sys
+from pathlib import Path
 
 from aiogram import Bot, Dispatcher
 from aiogram.exceptions import TelegramNetworkError
@@ -23,6 +29,37 @@ from app.utils.healthcheck import start_health_server
 
 # Задержки переподключения при сетевых сбоях (сек).
 _RECONNECT_DELAYS = (1, 2, 5, 10, 30, 60)
+
+_LOCK_FILE = Path(__file__).resolve().parent.parent / "data" / "bot.lock"
+
+
+def _acquire_single_instance_lock() -> None:
+    """Блокирует запуск второго экземпляра бота через lock-файл.
+
+    Если lock-файл существует и указанный в нём процесс жив —
+    выходим с понятной ошибкой. Otherwise перезахватываем lock.
+    """
+    import msvcrt  # Windows
+
+    _LOCK_FILE.parent.mkdir(parents=True, exist_ok=True)
+    fh = open(_LOCK_FILE, "a+", encoding="utf-8")
+    try:
+        msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+    except OSError:
+        print("❌ Тая уже запущена (второй экземпляр заблокирован lock-файлом).")
+        fh.close()
+        sys.exit(1)
+
+    # Lock удержан — пишем свой PID и держим файл открытым до выхода
+    fh.seek(0)
+    fh.truncate()
+    fh.write(str(os.getpid()))
+    fh.flush()
+    global _lock_handle
+    _lock_handle = fh
+
+
+_lock_handle = None
 
 
 async def _run_polling(bot: Bot, dp: Dispatcher) -> None:
@@ -101,9 +138,16 @@ async def main():
 
 
 if __name__ == "__main__":
+    _acquire_single_instance_lock()
     try:
         asyncio.run(main())
 
     except KeyboardInterrupt:
         print("\nТая остановлена вручную.")
         sys.exit(0)
+    finally:
+        if _lock_handle is not None:
+            try:
+                _lock_handle.close()
+            except Exception:
+                pass

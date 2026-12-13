@@ -1,6 +1,7 @@
 """Telegram-хендлеры: приём сообщений от владельца."""
 from __future__ import annotations
 
+import difflib
 import json
 import time
 from datetime import datetime
@@ -15,6 +16,39 @@ from app.services.message_processor import get_pending_count
 
 router = Router()
 batcher = MessageBatcher(delay=2.5)
+
+# Полный список команд для подсказок при опечатках
+_ALL_COMMANDS = [
+    "/status", "/help", "/tasks", "/projects", "/events", "/export",
+    "/import", "/add", "/done", "/search", "/forget", "/stats",
+    "/backup", "/ping", "/tags", "/tag", "/findtag", "/recurring",
+    "/repeat", "/summary", "/del_all_tasks", "/del_task", "/del_all_projects",
+    "/del_project", "/schedule", "/schedule_add", "/cancel", "/menu",
+]
+
+
+def _normalize_command(text: str) -> str:
+    """Нормализует слеш-команду: strip + lower, убирает @botname.
+
+    Применяется только если текст начинается со /. Обычные сообщения
+    не трогаются — возвращаются как есть.
+    """
+    t = text.strip()
+    # Telegram иногда отдаёт команду с невидимыми символами — чистим
+    t = t.replace("\u200b", "").replace("\u00a0", " ")
+    if not t.startswith("/"):
+        return t
+    # Убираем хвост вида /команда@botname (если есть)
+    first_word = t.split(" ", 1)[0]
+    if "@" in first_word:
+        t = first_word.split("@", 1)[0] + t[len(first_word):]
+    return t.lower()
+
+
+def _suggest_command(name: str) -> str | None:
+    """Подбирает ближайшую известную команду при опечатке."""
+    matches = difflib.get_close_matches(name, _ALL_COMMANDS, n=1, cutoff=0.6)
+    return matches[0] if matches else None
 
 
 class TimingMiddleware(BaseMiddleware):
@@ -55,97 +89,85 @@ async def receive_message(message: Message) -> None:
 
     global _import_mode, _pending_input_mode, _message_count
 
-    # Команда отмены любого режима ожидания
+    # Команды диагностики, помощи и быстрого управления.
+    # Команда нормализуется (lower/strip, слеш необязателен,
+    # срезается @botname), чтобы опечатки не ломали выполнение.
     if message.text:
-        stripped = message.text.strip()
+        stripped = _normalize_command(message.text)
+        handled = True
         if stripped == "/cancel":
             _pending_input_mode = None
             await message.answer("❌ Отменено.")
-            return
-
-    # Команды диагностики, помощи и быстрого управления
-    if message.text:
-        stripped = message.text.strip()
-        if stripped == "/status":
+        elif stripped == "/status":
             await handle_status_command(message)
-            return
-        if stripped == "/help":
+        elif stripped == "/help":
             await handle_help_command(message)
-            return
-        if stripped == "/tasks":
+        elif stripped == "/tasks":
             await handle_tasks_command(message)
-            return
-        if stripped == "/projects":
+        elif stripped == "/projects":
             await handle_projects_command(message)
-            return
-        if stripped == "/events":
+        elif stripped == "/events":
             await handle_events_command(message)
-            return
-        if stripped == "/export":
+        elif stripped == "/export":
             await handle_export_command(message)
-            return
-        if stripped == "/import":
+        elif stripped == "/import":
             await handle_import_command(message)
-            return
-        if stripped.startswith("/add "):
+        elif stripped.startswith("/add "):
             await handle_add_task_command(message, stripped[5:].strip())
-            return
-        if stripped.startswith("/done "):
+        elif stripped.startswith("/done "):
             await handle_done_command(message, stripped[6:].strip())
-            return
-        if stripped.startswith("/search "):
+        elif stripped.startswith("/search "):
             await handle_search_command(message, stripped[8:].strip())
-            return
-        if stripped.startswith("/forget "):
+        elif stripped.startswith("/forget "):
             await handle_forget_command(message, stripped[8:].strip())
-            return
-        if stripped == "/stats":
+        elif stripped == "/stats":
             await handle_stats_command(message)
-            return
-        if stripped == "/backup":
+        elif stripped == "/backup":
             await handle_backup_command(message)
-            return
-        if stripped == "/ping":
+        elif stripped == "/ping":
             await message.answer("🏓 Pong!")
-            return
-        if stripped == "/tags":
+        elif stripped == "/tags":
             await handle_tags_command(message)
-            return
-        if stripped.startswith("/remember "):
+        elif stripped.startswith("/remember "):
             await handle_remember_command(message, stripped[10:].strip())
-            return
-        if stripped.startswith("/tag "):
+        elif stripped.startswith("/tag "):
             await handle_tag_command(message, stripped[5:].strip())
-            return
-        if stripped.startswith("/findtag "):
+        elif stripped.startswith("/findtag "):
             await handle_findtag_command(message, stripped[9:].strip())
-            return
-        if stripped == "/recurring":
+        elif stripped == "/recurring":
             await handle_recurring_command(message)
-            return
-        if stripped.startswith("/repeat "):
+        elif stripped.startswith("/repeat "):
             await handle_repeat_command(message, stripped[8:].strip())
-            return
-        if stripped == "/summary":
+        elif stripped == "/summary":
             await handle_summary_command(message)
-            return
-        if stripped == "/del_all_tasks":
+        elif stripped == "/del_all_tasks":
             await handle_delete_all_tasks_command(message)
-            return
-        if stripped.startswith("/del_task "):
+        elif stripped.startswith("/del_task "):
             await handle_delete_task_command(message, stripped[10:].strip())
-            return
-        if stripped == "/del_all_projects":
+        elif stripped == "/del_all_projects":
             await handle_delete_all_projects_command(message)
-            return
-        if stripped.startswith("/del_project "):
+        elif stripped.startswith("/del_project "):
             await handle_delete_project_command(message, stripped[13:].strip())
-            return
-        if stripped == "/schedule":
+        elif stripped == "/schedule":
             await handle_schedule_command(message)
-            return
-        if stripped.startswith("/schedule_add "):
+        elif stripped.startswith("/schedule_add "):
             await handle_add_schedule_command(message, stripped[14:].strip())
+        elif stripped.startswith("/"):
+            # Неизвестная команда — подсказываем ближайшую известную
+            suggestion = _suggest_command(stripped)
+            if suggestion:
+                await message.answer(
+                    f"🤔 Команды `{stripped}` не знаю. "
+                    f"Возможно, ты имел в виду {suggestion}?\n"
+                    f"Полный список — /help", parse_mode="Markdown"
+                )
+            else:
+                await message.answer(
+                    "🤔 Не поняла команду. Список доступных команд — /help"
+                )
+        else:
+            handled = False
+        if handled:
             return
 
     # Обработка файла в режиме импорта
@@ -223,7 +245,15 @@ async def handle_help_command(message: Message) -> None:
         "• /findtag <тег> — поиск воспоминаний по тегу\n"
         "• /recurring — список повторяющихся событий\n"
         "• /repeat <название> — создать повторяющееся событие\n"
-        "• /summary — краткая сводка по проектам и задачам\n\n"
+        "• /summary — краткая сводка по проектам и задачам\n"
+        "• /del_task <id> — удалить задачу\n"
+        "• /del_all_tasks — удалить ВСЕ задачи\n"
+        "• /del_project <id> — удалить проект\n"
+        "• /del_all_projects — удалить ВСЕ проекты\n"
+        "• /schedule — твоё расписание занятий на неделю\n"
+        "• /schedule_add — добавить занятие в расписание\n"
+        "• /cancel — отменить текущий режим ввода\n"
+        "• /menu — показать меню с кнопками\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
