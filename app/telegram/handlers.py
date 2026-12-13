@@ -97,6 +97,9 @@ async def receive_message(message: Message) -> None:
         if stripped == "/ping":
             await message.answer("🏓 Pong!")
             return
+        if stripped == "/tags":
+            await handle_tags_command(message)
+            return
         if stripped.startswith("/remember "):
             await handle_remember_command(message, stripped[10:].strip())
             return
@@ -141,7 +144,8 @@ async def handle_help_command(message: Message) -> None:
         "• /stats — статистика по базе данных\n"
         "• /backup — бэкап базы данных\n"
         "• /remember <факт> — вручную сохранить в память\n"
-        "• /ping — быстрая проверка\n\n"
+        "• /ping — быстрая проверка\n"
+        "• /tags — список тегов памяти\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -306,6 +310,26 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_tags_command(message: Message) -> None:
+    """Команда /tags — список тегов и их количество."""
+    from app.database.tags import get_all_tags
+
+    tags = await get_all_tags()
+
+    if not tags:
+        await message.answer("🏷 Тегов пока нет.")
+        return
+
+    lines = ["🏷 Теги памяти:"]
+    for t in tags[:20]:
+        lines.append(f"  {t['name']}: {t['count']} записей")
+
+    if len(tags) > 20:
+        lines.append(f"  ... и ещё {len(tags) - 20}")
+
+    await message.answer("\n".join(lines))
 
 
 async def handle_remember_command(message: Message, content: str) -> None:
