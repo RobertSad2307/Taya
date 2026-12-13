@@ -12,7 +12,10 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import os
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 import aiosqlite
@@ -34,8 +37,55 @@ _OVERDUE_REMIND_HOURS = 24
 # Сколько строк показывать в одном блоке
 _MAX_LINES_PER_BLOCK = 7
 
-# --- Анти-спам трекер: ключ -> unix time последней отправки ---
-_overdue_last_notified: dict[str, float] = {}
+# --- Анти-спам трекер: ключ -> ISO время последней отправки ---
+# Хранится в файле, переживает перезапуски бота
+_NOTIFICATIONS_FILE = Path(os.environ.get("TAYA_DATA_DIR", "G:/Taya/data")) / "notification_tracker.json"
+_overdue_last_notified: dict[str, float] = {}  # в памяти (для обратной совместимости)
+_last_notified: dict[str, str] = {}  # ключ -> ISO время
+
+
+def _load_notification_tracker() -> None:
+    """Загружает трекер уведомлений из файла при старте."""
+    global _last_notified
+    try:
+        if _NOTIFICATIONS_FILE.exists():
+            with open(_NOTIFICATIONS_FILE, "r", encoding="utf-8") as f:
+                _last_notified = json.load(f)
+            logger.info("Загружен трекер уведомлений: %d записей", len(_last_notified))
+    except Exception as e:
+        logger.warning("Не удалось загрузить трекер уведомлений: %s", e)
+        _last_notified = {}
+
+
+def _save_notification_tracker() -> None:
+    """Сохраняет трекер уведомлений в файл."""
+    try:
+        _NOTIFICATIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
+        with open(_NOTIFICATIONS_FILE, "w", encoding="utf-8") as f:
+            json.dump(_last_notified, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        logger.warning("Не удалось сохранить трекер уведомлений: %s", e)
+
+
+def _should_notify_key(key: str, cooldown_hours: float = 24) -> bool:
+    """Проверяет, можно ли отправить уведомление по ключу (учитывая cooldown)."""
+    now_iso = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    last_iso = _last_notified.get(key)
+    if last_iso is None:
+        return True
+    try:
+        last_dt = datetime.fromisoformat(last_iso)
+        now_dt = datetime.fromisoformat(now_iso)
+        delta_hours = (now_dt - last_dt).total_seconds() / 3600
+        return delta_hours >= cooldown_hours
+    except Exception:
+        return True
+
+
+def _mark_notified_key(key: str) -> None:
+    """Отмечает ключ как отправленный (сохраняет в файл)."""
+    _last_notified[key] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    _save_notification_tracker()
 
 
 def _import_local_tz() -> Any:
@@ -278,21 +328,18 @@ async def check_and_notify(bot) -> str | None:
 
         messages.append("\n".join(lines))
 
-    # --- Просроченные задачи (с анти-спамом) ---
+    # --- Просроченные задачи (с анти-спамом, хранится в файле) ---
     overdue = await _get_overdue_tasks()
     if overdue:
         fresh: list[str] = []
         skipped = 0
         for task in overdue[:_MAX_LINES_PER_BLOCK]:
-            # анти-спам по id+due_at: если уже слали за эту же просрочку недавно — пропускаем
+            # Анти-спам: ключ = id+due_at, cooldown 24ч
             key = f"overdue:{task['id']}:{task.get('due_at')}"
-            import time as _time
-            now = _time.monotonic()
-            last = _overdue_last_notified.get(key)
-            if last is not None and (now - last) < _OVERDUE_REMIND_HOURS * 3600:
+            if not _should_notify_key(key, cooldown_hours=_OVERDUE_REMIND_HOURS):
                 skipped += 1
                 continue
-            _overdue_last_notified[key] = now
+            _mark_notified_key(key)
 
             due_str = _fmt_due(task.get("due_at"))
             overdue_str = _overdue_due_too(task.get("due_at"))
@@ -333,6 +380,7 @@ async def reminder_loop(bot) -> None:
     Бесконечный цикл: раз в CHECK_INTERVAL секунд проверяет
     напоминания и отправляет их владельцу.
     """
+    _load_notification_tracker()  # загружаем трекер из файла при старте
     logger.info("Scheduler: запущен (интервал %dс)", _CHECK_INTERVAL)
 
     while True:
