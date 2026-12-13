@@ -94,6 +94,9 @@ async def receive_message(message: Message) -> None:
         if stripped == "/backup":
             await handle_backup_command(message)
             return
+        if stripped == "/ping":
+            await message.answer("🏓 Pong!")
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
