@@ -23,7 +23,7 @@ _ALL_COMMANDS = [
     "/import", "/add", "/done", "/search", "/forget", "/stats",
     "/backup", "/ping", "/tags", "/tag", "/findtag", "/recurring",
     "/repeat", "/summary", "/del_all_tasks", "/del_task", "/del_all_projects",
-    "/del_project", "/schedule", "/schedule_add", "/cancel", "/menu",
+    "/del_project", "/schedule", "/schedule_add", "/cancel", "/menu", "/stop",
 ]
 
 
@@ -98,6 +98,8 @@ async def receive_message(message: Message) -> None:
         if stripped == "/cancel":
             _pending_input_mode = None
             await message.answer("❌ Отменено.")
+        elif stripped == "/stop":
+            await handle_stop_command(message)
         elif stripped == "/status":
             await handle_status_command(message)
         elif stripped == "/help":
@@ -253,7 +255,8 @@ async def handle_help_command(message: Message) -> None:
         "• /schedule — твоё расписание занятий на неделю\n"
         "• /schedule_add — добавить занятие в расписание\n"
         "• /cancel — отменить текущий режим ввода\n"
-        "• /menu — показать меню с кнопками\n\n"
+        "• /menu — показать меню с кнопками\n"
+        "• /stop — завершить все процессы бота\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -974,3 +977,51 @@ async def handle_status_command(message: Message) -> None:
         status_lines.append("💾 БД: ошибка доступа ❌")
 
     await message.answer("\n".join(status_lines), parse_mode="HTML")
+
+
+async def handle_stop_command(message: Message) -> None:
+    """Команда /stop — завершить все процессы бота."""
+    import os
+    import signal
+    
+    # Получаем список всех python-процессов, запускающих app.main
+    killed = []
+    try:
+        # PowerShell: найти все процессы python с app.main в командной строке
+        import subprocess
+        result = subprocess.run(
+            [
+                "powershell",
+                "-Command",
+                "Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*app.main*' -and $_.Name -like 'python*' } | Select-Object ProcessId"
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10
+        )
+        
+        if result.returncode == 0 and result.stdout.strip():
+            pids = [line.strip() for line in result.stdout.strip().split('\n') if line.strip()]
+            for pid in pids:
+                try:
+                    # Не убиваем сам себя
+                    if int(pid) != os.getpid():
+                        os.kill(int(pid), signal.SIGTERM)
+                        killed.append(pid)
+                except (ProcessLookupError, ValueError, OSError):
+                    pass
+    except Exception:
+        pass
+    
+    if killed:
+        await message.answer(
+            f"🛑 Остановлено процессов: <b>{len(killed)}</b>\n"
+            f"PID: {', '.join(killed[:10])}"
+            + ("..." if len(killed) > 10 else ""),
+            parse_mode="HTML"
+        )
+    else:
+        await message.answer(
+            "🤷 Не нашла других процессов app.main. "
+            "Возможно, ты уже остановила всё вручную."
+        )
