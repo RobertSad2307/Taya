@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     # --- Healthcheck ---
     healthcheck_port: int = Field(8080, alias="HEALTHCHECK_PORT")
 
+    # --- Логирование ---
+    log_json: bool = Field(False, alias="LOG_JSON")
+
     @field_validator("llm_temperature")
     @classmethod
     def _check_temperature(cls, value: float) -> float:
