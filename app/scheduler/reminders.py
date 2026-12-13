@@ -147,6 +147,19 @@ async def check_and_notify(bot) -> str | None:
             lines.append(f"  • {task['title']} — было на {time_str}")
         messages.append("\n".join(lines))
 
+    # Повторяющиеся события
+    try:
+        from app.database.recurring import get_due_recurring_events, advance_recurring_event
+        due_recurring = await get_due_recurring_events()
+        if due_recurring:
+            lines = ["🔁 Повторяющиеся события:"]
+            for ev in due_recurring[:5]:
+                lines.append(f"  • {ev['title']} ({ev['recurrence']})")
+                await advance_recurring_event(ev["id"])
+            messages.append("\n".join(lines))
+    except Exception:
+        pass  # Не ломаем основной scheduler
+
     if not messages:
         return None
 

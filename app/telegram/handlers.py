@@ -109,6 +109,12 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/findtag "):
             await handle_findtag_command(message, stripped[9:].strip())
             return
+        if stripped == "/recurring":
+            await handle_recurring_command(message)
+            return
+        if stripped.startswith("/repeat "):
+            await handle_repeat_command(message, stripped[8:].strip())
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -153,7 +159,9 @@ async def handle_help_command(message: Message) -> None:
         "• /ping — быстрая проверка\n"
         "• /tags — список тегов памяти\n"
         "• /tag <id> <тег> — тегировать воспоминание\n"
-        "• /findtag <тег> — поиск воспоминаний по тегу\n\n"
+        "• /findtag <тег> — поиск воспоминаний по тегу\n"
+        "• /recurring — список повторяющихся событий\n"
+        "• /repeat <название> — создать повторяющееся событие\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -318,6 +326,49 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_recurring_command(message: Message) -> None:
+    """Команда /recurring — список повторяющихся событий."""
+    from app.database.recurring import list_recurring_events
+
+    events = await list_recurring_events()
+
+    if not events:
+        await message.answer("🔁 Повторяющихся событий нет.")
+        return
+
+    lines = ["🔁 Повторяющиеся события:"]
+    for ev in events[:15]:
+        lines.append(f"  #{ev['id']} {ev['title']} ({ev['recurrence']}) → {ev['next_occurrence'][:10]}")
+
+    await message.answer("\n".join(lines))
+
+
+async def handle_repeat_command(message: Message, args: str) -> None:
+    """Команда /repeat <название> — создать повторяющееся событие."""
+    from app.database.recurring import create_recurring_event
+
+    if not args:
+        await message.answer("Использование: /repeat <название>\nПример: /repeat зарядка daily")
+        return
+
+    # Пытаемся разделить название и повторяемость
+    parts = args.rsplit(maxsplit=1)
+    if len(parts) == 2 and parts[1].lower() in (
+        "daily", "weekly", "monthly", "yearly",
+        "ежедневно", "еженедельно", "ежемесячно", "ежегодно",
+    ):
+        title, recurrence = parts
+    else:
+        title = args
+        recurrence = "weekly"  # по умолчанию
+
+    try:
+        event_id = await create_recurring_event(title=title, recurrence=recurrence)
+        await message.answer(f"🔁 Повторяющееся событие #{event_id} создано: {title} ({recurrence})")
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: {e}")
 
 
 async def handle_findtag_command(message: Message, tag_name: str) -> None:
