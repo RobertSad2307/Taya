@@ -5,8 +5,8 @@ import json
 import time
 from datetime import datetime
 
-from aiogram import Router
-from aiogram.types import Message
+from aiogram import Router, BaseMiddleware
+from aiogram.types import Message, Update
 
 from app.core.config import ADMIN_ID
 from app.core.logger import logger
@@ -14,8 +14,23 @@ from app.services.message_batcher import MessageBatcher
 from app.services.message_processor import get_pending_count
 
 router = Router()
-
 batcher = MessageBatcher(delay=2.5)
+
+
+class TimingMiddleware(BaseMiddleware):
+    """Логирует время обработки каждого сообщения."""
+
+    async def __call__(self, handler, event, data):
+        start = time.monotonic()
+        try:
+            return await handler(event, data)
+        finally:
+            elapsed = (time.monotonic() - start) * 1000
+            if elapsed > 5000:
+                logger.warning("Медленная обработка: %.0fms", elapsed)
+
+
+router.message.middleware(TimingMiddleware())
 
 # Простой uptime tracker
 _start_time: float = time.monotonic()
