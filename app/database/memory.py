@@ -26,6 +26,12 @@ def similarity(first: str, second: str) -> float:
     if first_norm == second_norm:
         return 1.0
 
+    # Ранняя фильтрация: если длины отличаются более чем в 3 раза,
+    # similarity точно ниже порога дедупликации (0.96).
+    len_ratio = min(len(first_norm), len(second_norm)) / max(len(first_norm), len(second_norm))
+    if len_ratio < 0.5:
+        return 0.0
+
     return SequenceMatcher(
         None,
         first_norm,

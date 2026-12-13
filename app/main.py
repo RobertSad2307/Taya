@@ -18,6 +18,7 @@ from app.services.message_batcher import recover_pending_messages
 from app.services.message_processor import graceful_shutdown
 from app.scheduler.reminders import reminder_loop
 from app.telegram.handlers import router
+from app.utils.healthcheck import start_health_server
 
 # Задержки переподключения при сетевых сбоях (сек).
 _RECONNECT_DELAYS = (1, 2, 5, 10, 30, 60)
@@ -70,6 +71,13 @@ async def main():
 
     logger.info("Telegram-бот готов к работе")
 
+    # Запускаем healthcheck HTTP-сервер
+    health_runner = None
+    try:
+        health_runner = await start_health_server(port=8080)
+    except OSError:
+        logger.warning("Healthcheck сервер не запущен (порт 8080 занят?)")
+
     # Запускаем scheduler напоминаний как фоновую задачу
     scheduler_task = asyncio.create_task(reminder_loop(bot))
 
@@ -82,6 +90,8 @@ async def main():
             await scheduler_task
         except asyncio.CancelledError:
             pass
+        if health_runner:
+            await health_runner.cleanup()
         await graceful_shutdown()
         await bot.session.close()
         logger.info("Тая остановлена")
