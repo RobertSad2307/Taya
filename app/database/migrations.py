@@ -222,3 +222,27 @@ async def _migration_5(db: aiosqlite.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_memory_tags_tag
         ON memory_tags(tag_id)
     """)
+
+
+@migration(6, "recurring_events")
+async def _migration_6(db: aiosqlite.Connection) -> None:
+    """Добавляет поддержку повторяющихся событий."""
+
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS recurring_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            description TEXT,
+            recurrence TEXT NOT NULL,
+            next_occurrence TEXT,
+            last_triggered TEXT,
+            is_active INTEGER DEFAULT 1,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_recurring_next
+        ON recurring_events(next_occurrence)
+        WHERE is_active = 1
+    """)
