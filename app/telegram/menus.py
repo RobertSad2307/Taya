@@ -472,17 +472,105 @@ async def handle_schedule_all(callback: CallbackQuery) -> None:
 
 @router.callback_query(F.data == "schedule:add_prompt")
 async def handle_schedule_add_prompt(callback: CallbackQuery) -> None:
-    """Запрос на добавление занятия."""
-    _set_input_mode("add_schedule", None)
+    """Запускает пошаговый визард добавления занятия (шаг 1: выбор дня)."""
+    _handlers._start_schedule_wizard()
     await callback.message.edit_text(
-        "📅 Отправь мне занятие в формате:\n"
-        "[день] [время] [предмет] [аудитория] [преподаватель]\n\n"
-        "Пример:\n"
-        "пн 09:00 Математика 101 Иванова\n\n"
-        "(или /cancel — отмена)",
+        "📅 <b>Добавление занятия — шаг 1/5</b>\n\n"
+        "Выбери день недели:",
+        parse_mode="HTML",
+        reply_markup=_get_wizard_day_keyboard(),
+    )
+    await callback.answer()
+
+
+def _get_wizard_day_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки выбора дня недели (Пн–Сб) для визарда расписания."""
+    days = [("Пн", 1), ("Вт", 2), ("Ср", 3), ("Чт", 4), ("Пт", 5), ("Сб", 6)]
+    # По 3 кнопки в ряд: две строки
+    keyboard = [
+        [InlineKeyboardButton(text=days[i][0], callback_data=f"schedule:wiz_day:{days[i][1]}")
+         for i in range(j, j + 3)]
+        for j in (0, 3)
+    ]
+    keyboard.append([
+        InlineKeyboardButton(text="❌ Отмена", callback_data="schedule:wiz_cancel")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
+def _get_wizard_time_keyboard() -> InlineKeyboardMarkup:
+    """Кнопки выбора времени (08:00–13:00, шаг 1 час) для визарда."""
+    slots = _handlers.WIZARD_TIME_SLOTS
+    keyboard = [
+        [InlineKeyboardButton(text=t, callback_data=f"schedule:wiz_time:{t}")
+         for t in slots[i:i + 3]]
+        for i in range(0, len(slots), 3)
+    ]
+    keyboard.append([
+        InlineKeyboardButton(text="❌ Отмена", callback_data="schedule:wiz_cancel")
+    ])
+    return InlineKeyboardMarkup(inline_keyboard=keyboard)
+
+
+@router.callback_query(F.data.startswith("schedule:wiz_day:"))
+async def handle_wizard_day(callback: CallbackQuery) -> None:
+    """Визард расписания, шаг 1: выбран день — показываем выбор времени."""
+    if _handlers._schedule_wizard is None:
+        await callback.answer("⚠️ Визард не активен. Начни заново.", show_alert=False)
+        return
+    try:
+        day = int(callback.data.split(":")[2])
+    except (ValueError, IndexError):
+        await callback.answer("❌ Неверный день")
+        return
+    if not 1 <= day <= 6:
+        await callback.answer("❌ Неверный день")
+        return
+
+    from app.database.schedule import DAYS_RU
+    _handlers._schedule_wizard["day"] = day
+    _handlers._schedule_wizard["step"] = 2
+    await callback.message.edit_text(
+        f"📅 <b>Добавление занятия — шаг 2/5</b>\n"
+        f"День: <b>{DAYS_RU[day]}</b>\n\n"
+        f"🕐 Выбери время начала:",
+        parse_mode="HTML",
+        reply_markup=_get_wizard_time_keyboard(),
+    )
+    await callback.answer()
+
+
+@router.callback_query(F.data.startswith("schedule:wiz_time:"))
+async def handle_wizard_time(callback: CallbackQuery) -> None:
+    """Визард расписания, шаг 2: выбрано время — просим название предмета."""
+    if _handlers._schedule_wizard is None:
+        await callback.answer("⚠️ Визард не активен. Начни заново.", show_alert=False)
+        return
+    time_str = callback.data.split(":")[2]
+    if time_str not in _handlers.WIZARD_TIME_SLOTS:
+        await callback.answer("❌ Неверное время")
+        return
+
+    from app.database.schedule import DAYS_RU
+    day = _handlers._schedule_wizard.get("day")
+    _handlers._schedule_wizard["time"] = time_str
+    _handlers._schedule_wizard["step"] = 3
+    await callback.message.edit_text(
+        f"🕐 <b>Добавление занятия — шаг 3/5</b>\n"
+        f"{DAYS_RU[day]} • {time_str}\n\n"
+        f"📚 Отправь название предмета следующим сообщением.\n"
+        f"(или /cancel — отмена)",
         parse_mode="HTML",
         reply_markup=None,
     )
+    await callback.answer()
+
+
+@router.callback_query(F.data == "schedule:wiz_cancel")
+async def handle_wizard_cancel(callback: CallbackQuery) -> None:
+    """Отмена визарда расписания."""
+    _handlers._reset_schedule_wizard()
+    await callback.message.edit_text("❌ Добавление занятия отменено.")
     await callback.answer()
 
 

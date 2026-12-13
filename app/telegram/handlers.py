@@ -72,6 +72,31 @@ _message_count: int = 0
 _import_mode: bool = False
 _pending_input_mode: str | None = None  # режим ожидания ввода от inline-кнопок
 
+# --- Пошаговый визард добавления расписания ---
+# Состояние: {"step": int, "day": int|None, "time": str|None}
+# Шаги: 1=выбор дня (inline-кнопки), 2=выбор времени (inline-кнопки),
+#       3=название предмета (текст), 4=аудитория (текст), 5=преподаватель (текст)
+_schedule_wizard: dict | None = None
+
+WIZARD_TIME_SLOTS = ["08:00", "09:00", "10:00", "11:00", "12:00", "13:00"]
+
+
+def _start_schedule_wizard() -> None:
+    """Запускает визард добавления расписания с нуля."""
+    global _schedule_wizard
+    _schedule_wizard = {"step": 1, "day": None, "time": None}
+
+
+def _reset_schedule_wizard() -> None:
+    """Сбрасывает состояние визарда."""
+    global _schedule_wizard
+    _schedule_wizard = None
+
+
+def schedule_wizard_active() -> bool:
+    """Активен ли сейчас визард расписания."""
+    return _schedule_wizard is not None
+
 
 @router.message()
 async def receive_message(message: Message) -> None:
@@ -97,6 +122,7 @@ async def receive_message(message: Message) -> None:
         handled = True
         if stripped == "/cancel":
             _pending_input_mode = None
+            _reset_schedule_wizard()
             await message.answer("❌ Отменено.")
         elif stripped == "/stop":
             await handle_stop_command(message)
@@ -209,6 +235,11 @@ async def receive_message(message: Message) -> None:
             await handle_add_schedule_command(message, text)
         return
 
+    # Пошаговый визард расписания: текстовые шаги (предмет → аудитория → преподаватель)
+    if _schedule_wizard is not None and message.text:
+        await _advance_schedule_wizard(message)
+        return
+
     if not message.text:
         await message.answer(
             "Пока я принимаю только текстовые сообщения."
@@ -245,6 +276,9 @@ async def handle_help_command(message: Message) -> None:
         "• /tags — список тегов памяти\n"
         "• /tag <id> <тег> — тегировать воспоминание\n"
         "• /findtag <тег> — поиск воспоминаний по тегу\n"
+        "• /schedule — расписание занятий\n"
+        "• /schedule_add [день] [время] [предмет] — добавить занятие (текстом)\n"
+        "• /cancel — отменить ввод\n"
         "• /recurring — список повторяющихся событий\n"
         "• /repeat <название> — создать повторяющееся событие\n"
         "• /summary — краткая сводка по проектам и задачам\n"
@@ -923,6 +957,86 @@ async def handle_add_schedule_command(message: Message, args: str) -> None:
         )
     except Exception as e:
         await message.answer(f"❌ Ошибка: {e}")
+
+
+async def _advance_schedule_wizard(message: Message) -> None:
+    """Продвигает пошаговый визард добавления расписания.
+
+    Шаги: 3=название предмета, 4=аудитория, 5=преподаватель.
+    Шаги 1-2 (день, время) обрабатываются inline-кнопками в menus.py.
+    """
+    global _schedule_wizard
+
+    if _schedule_wizard is None:
+        return
+
+    text = message.text.strip()
+    step = _schedule_wizard.get("step", 3)
+
+    if step == 3:
+        if not text or text.startswith("/"):
+            await message.answer(
+                "❌ Название предмета не может быть пустым.\n"
+                "Отправь название следующим сообщением (или /cancel)."
+            )
+            return
+        _schedule_wizard["subject"] = text
+        _schedule_wizard["step"] = 4
+        await message.answer(
+            "✅ Предмет: <b>{}</b>\n\n"
+            "📍 Шаг 4/5: отправь номер аудитории.\n"
+            "Если аудитории нет — отправь «-». (или /cancel — отмена)"
+            .format(text),
+            parse_mode="HTML",
+        )
+    elif step == 4:
+        _schedule_wizard["classroom"] = None if text in ("-", "—") else text
+        _schedule_wizard["step"] = 5
+        await message.answer(
+            "✅ Шаг принят.\n\n"
+            "👤 Шаг 5/5: отправь фамилию преподавателя.\n"
+            "Если не указана — отправь «-». (или /cancel — отмена)"
+        )
+    elif step == 5:
+        _schedule_wizard["teacher"] = None if text in ("-", "—") else text
+        day = _schedule_wizard.get("day")
+        time_str = _schedule_wizard.get("time")
+        subject = _schedule_wizard.get("subject", "?")
+        classroom = _schedule_wizard.get("classroom")
+        teacher = _schedule_wizard.get("teacher")
+        _reset_schedule_wizard()
+
+        from app.database.schedule import add_class
+        try:
+            class_id = await add_class(
+                day_of_week=day,
+                start_time=time_str,
+                end_time="",  # можно дополнить позже
+                subject=subject,
+                classroom=classroom,
+                teacher=teacher,
+            )
+        except Exception as e:
+            logger.exception("Ошибка визарда расписания")
+            await message.answer(f"❌ Не удалось сохранить занятие: {e}")
+            return
+
+        from app.database.schedule import DAYS_RU
+        lines = [
+            f"✅ Занятие #{class_id} добавлено!",
+            f"📅 <b>{DAYS_RU[day]}</b> в <b>{time_str}</b>",
+            f"📚 {subject}",
+        ]
+        if classroom:
+            lines.append(f"📍 Аудитория: {classroom}")
+        if teacher:
+            lines.append(f"👤 Преподаватель: {teacher}")
+        lines.append("\n📋 /schedule — посмотреть всё расписание")
+        await message.answer("\n".join(lines), parse_mode="HTML")
+    else:
+        # Неизвестный шаг — сбрасываем на всякий случай
+        _reset_schedule_wizard()
+        await message.answer("⚠️ Визард расписания сброшен. Начни заново: Меню → Расписание → ➕ Добавить")
 
 
 async def handle_status_command(message: Message) -> None:
