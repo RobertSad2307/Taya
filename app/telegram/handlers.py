@@ -106,6 +106,9 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/tag "):
             await handle_tag_command(message, stripped[5:].strip())
             return
+        if stripped.startswith("/findtag "):
+            await handle_findtag_command(message, stripped[9:].strip())
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -149,7 +152,8 @@ async def handle_help_command(message: Message) -> None:
         "• /remember <факт> — вручную сохранить в память\n"
         "• /ping — быстрая проверка\n"
         "• /tags — список тегов памяти\n"
-        "• /tag <id> <тег> — тегировать воспоминание\n\n"
+        "• /tag <id> <тег> — тегировать воспоминание\n"
+        "• /findtag <тег> — поиск воспоминаний по тегу\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -314,6 +318,33 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_findtag_command(message: Message, tag_name: str) -> None:
+    """Команда /findtag <тег> — поиск воспоминаний по тегу."""
+    from app.database.tags import search_by_tag
+
+    if not tag_name:
+        await message.answer("Использование: /findtag <тег>")
+        return
+
+    results = await search_by_tag(tag_name, limit=10)
+
+    if not results:
+        await message.answer(f"🏷 По тегу \"{tag_name}\" ничего не найдено.")
+        return
+
+    lines = [f"🏷 Тег \"{tag_name}\": {len(results)} записей"]
+    for row in results[:10]:
+        if hasattr(row, "keys"):
+            mem_id = row["id"]
+            content = row["content"]
+        else:
+            mem_id = row[0]
+            content = row[1]
+        lines.append(f"  #{mem_id}: {content[:80]}")
+
+    await message.answer("\n".join(lines))
 
 
 async def handle_tag_command(message: Message, args: str) -> None:
