@@ -20,6 +20,7 @@ batcher = MessageBatcher(delay=2.5)
 # Простой uptime tracker
 _start_time: float = time.monotonic()
 _message_count: int = 0
+_import_mode: bool = False
 
 
 @router.message()
@@ -57,12 +58,22 @@ async def receive_message(message: Message) -> None:
         if stripped == "/export":
             await handle_export_command(message)
             return
+        if stripped == "/import":
+            await handle_import_command(message)
+            return
         if stripped.startswith("/add "):
             await handle_add_task_command(message, stripped[5:].strip())
             return
         if stripped.startswith("/done "):
             await handle_done_command(message, stripped[6:].strip())
             return
+
+    # Обработка файла в режиме импорта
+    global _import_mode
+    if message.document and _import_mode:
+        _import_mode = False
+        await handle_import_file(message)
+        return
 
     if not message.text:
         await message.answer(
@@ -89,6 +100,7 @@ async def handle_help_command(message: Message) -> None:
         "• /projects — список активных проектов\n"
         "• /events — ближайшие события\n"
         "• /export — выгрузка всех данных в JSON\n"
+        "• /import — восстановление из файла экспорта (пришли файл)\n"
         "• /add <название> — быстрое добавление задачи\n"
         "• /done <id> — завершить задачу\n\n"
         "Что я умею:\n"
@@ -243,6 +255,43 @@ async def handle_export_command(message: Message) -> None:
     except Exception as e:
         logger.exception("Ошибка экспорта")
         await message.answer(f"❌ Ошибка экспорта: {e}")
+
+
+async def handle_import_command(message: Message) -> None:
+    """Команда /import — восстановление данных из JSON-экспорта.
+
+    Пользователь должен прислать файл экспорта следующим сообщением.
+    """
+    import app.telegram.handlers as _self_module
+    _self_module._import_mode = True
+    await message.answer(
+        "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
+    )
+
+
+async def handle_import_file(message: Message) -> None:
+    """Обрабатывает входящий JSON-файл в режиме импорта."""
+    from app.services.importer import import_from_file
+    from pathlib import Path
+    import tempfile
+
+    try:
+        file = await message.bot.get_file(message.document.file_id)
+        # Скачиваем во временный файл
+        tmp_path = Path(tempfile.gettempdir()) / f"taya_import_{message.document.file_id}.json"
+        await message.bot.download_file(file.file_path, destination=str(tmp_path))
+
+        counts = await import_from_file(tmp_path)
+
+        # Удаляем временный файл
+        tmp_path.unlink(missing_ok=True)
+
+        counts_str = ", ".join(f"{t}: +{n}" for t, n in counts.items() if n > 0)
+        await message.answer(f"✅ Импорт завершён!\n{counts_str or 'Ничего не импортировано (возможно, все записи уже существуют)'}")
+
+    except Exception as e:
+        logger.exception("Ошибка импорта файла")
+        await message.answer(f"❌ Ошибка импорта: {e}")
 
 
 async def handle_status_command(message: Message) -> None:
