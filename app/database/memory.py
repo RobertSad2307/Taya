@@ -122,7 +122,17 @@ async def save_memory(
         )
 
         await db.commit()
-        return cursor.lastrowid
+        memory_id = cursor.lastrowid
+
+        # Авто-тегирование по категории
+        if category and category != "general":
+            try:
+                from app.database.tags import tag_memory
+                await tag_memory(memory_id, category)
+            except Exception:
+                pass  # Теги — необязательны, не ломаем сохранение
+
+        return memory_id
 
 
 def _fts_query(words: list[str]) -> str:
