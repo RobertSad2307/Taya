@@ -114,7 +114,7 @@ GitHub Actions (`.github/workflows/tests.yml`) запускает pytest
 
 ## Покрытие тестами
 
-115 тестов покрывают:
+139 тестов покрывают:
 - память (сохранение, дедупликация, FTS-поиск)
 - парсер русских дат
 - классификатор интентов
@@ -124,14 +124,26 @@ GitHub Actions (`.github/workflows/tests.yml`) запускает pytest
 - валидация данных
 - контекст и рабочее пространство
 - файловый агент (пути, маршрутизация)
-- utility-модули (cache, event bus, rate limiter)
+- utility-модули (cache, event bus, rate limiter, metrics)
 - scheduler (напоминания)
+- healthcheck HTTP-сервер
+- importer (валидация экспорта)
 
 ## Команды бота
 
 - `/status` — диагностика: uptime, счётчик сообщений, кэш интентов,
-  статус LLM, количество воспоминаний
+  статус LLM, метрики, количество воспоминаний
 - `/help` — справка о возможностях
+- `/tasks` — список активных задач
+- `/projects` — список активных проектов
+- `/events` — ближайшие события
+- `/add <название>` — быстрое добавление задачи
+- `/done <id>` — завершить задачу
+- `/search <запрос>` — полнотекстовый поиск в воспоминаниях
+- `/forget <id>` — мягко отключить воспоминание
+- `/stats` — статистика по базе данных
+- `/export` — выгрузка всех данных в JSON-файл
+- `/import` — восстановление из файла экспорта
 
 ## Scheduler
 
@@ -145,6 +157,10 @@ GitHub Actions (`.github/workflows/tests.yml`) запускает pytest
 - `app/utils/cache.py` — LRU-кэш с TTL (потокобезопасный)
 - `app/utils/event_bus.py` — in-process pub/sub
 - `app/utils/rate_limiter.py` — ограничение частоты вызовов
+- `app/utils/metrics.py` — счётчики LLM-вызовов и задержек
+- `app/utils/tg_safe.py` — safe_send_message с retry при 429
+- `app/utils/healthcheck.py` — HTTP healthcheck сервер (:8080)
+- `app/services/importer.py` — импорт данных из JSON-экспорта
 
 ## Ручные скрипты
 
