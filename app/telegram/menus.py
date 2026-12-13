@@ -476,7 +476,7 @@ async def handle_schedule_add_prompt(callback: CallbackQuery) -> None:
     _set_input_mode("add_schedule", None)
     await callback.message.edit_text(
         "📅 Отправь мне занятие в формате:\n"
-        "<день> <время> <предмет> [аудитория] [преподаватель]\n\n"
+        "[день] [время] [предмет] [аудитория] [преподаватель]\n\n"
         "Пример:\n"
         "пн 09:00 Математика 101 Иванова\n\n"
         "(или /cancel — отмена)",

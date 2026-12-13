@@ -830,7 +830,7 @@ async def handle_schedule_command(message: Message) -> None:
             day_name = None
 
         if not schedule:
-            await message.answer("📅 Расписание пусто. Добавь занятия:\n/schedule_add <день> <время> <предмет>")
+            await message.answer("📅 Расписание пусто. Добавь занятия:\n/schedule_add [день] [время] [предмет]")
             return
 
         if day_name:
@@ -864,7 +864,7 @@ async def handle_add_schedule_command(message: Message, args: str) -> None:
 
     if not args:
         await message.answer(
-            "Использование: /schedule_add <день> <время> <предмет>\n"
+            "Использование: /schedule_add [день] [время] [предмет]\n"
             "Пример: /schedule_add пн 09:00 Математика\n"
             "Или: /schedule_add 1 09:00 Математика 101 Иванова"
         )
@@ -873,7 +873,7 @@ async def handle_add_schedule_command(message: Message, args: str) -> None:
     parts = args.split()
     if len(parts) < 3:
         await message.answer(
-            "Использование: /schedule_add <день> <время> <предмет>\n"
+            "Использование: /schedule_add [день] [время] [предмет]\n"
             "Пример: /schedule_add пн 09:00 Математика"
         )
         return
@@ -916,7 +916,7 @@ async def handle_add_schedule_command(message: Message, args: str) -> None:
             teacher=teacher,
         )
         await message.answer(
-            f"✅ Занание #{class_id} добавлено в расписание!\n"
+            f"✅ Занятие #{class_id} добавлено в расписание!\n"
             f"📅 {DAYS_RU[day]} {time_str} — <b>{subject}</b>\n"
             f"📋 /schedule — посмотреть всё расписание",
             parse_mode="HTML"
