@@ -76,6 +76,9 @@ async def receive_message(message: Message) -> None:
         if stripped == "/stats":
             await handle_stats_command(message)
             return
+        if stripped == "/backup":
+            await handle_backup_command(message)
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -114,7 +117,8 @@ async def handle_help_command(message: Message) -> None:
         "• /done <id> — завершить задачу\n"
         "• /search <запрос> — поиск в воспоминаниях\n"
         "• /forget <id> — удалить воспоминание\n"
-        "• /stats — статистика по базе данных\n\n"
+        "• /stats — статистика по базе данных\n"
+        "• /backup — бэкап базы данных\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -279,6 +283,34 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_backup_command(message: Message) -> None:
+    """Команда /backup — бэкап SQLite базы данных."""
+    import aiosqlite
+    import shutil
+    from pathlib import Path
+    from datetime import datetime
+    from app.database.db import DB_PATH
+    from aiogram.types import FSInputFile
+
+    try:
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        backup_path = Path(f"G:/Taya/data/backup_{timestamp}.db")
+
+        # Используем SQLite backup API для консистентности
+        async with aiosqlite.connect(DB_PATH) as source:
+            async with aiosqlite.connect(str(backup_path)) as dest:
+                await source.execute("VACUUM INTO ?", [str(backup_path)])
+
+        size_kb = backup_path.stat().st_size / 1024
+        await message.answer_document(
+            FSInputFile(str(backup_path)),
+            caption=f"💾 Бэкап БД ({size_kb:.1f} KB)",
+        )
+    except Exception as e:
+        logger.exception("Ошибка бэкапа")
+        await message.answer(f"❌ Ошибка бэкапа: {e}")
 
 
 async def handle_stats_command(message: Message) -> None:
