@@ -197,3 +197,28 @@ async def _migration_4(db: aiosqlite.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_history_type_created
         ON history(event_type, created_at DESC)
     """)
+
+
+@migration(5, "memory_tags")
+async def _migration_5(db: aiosqlite.Connection) -> None:
+    """Добавляет систему тегов для воспоминаний."""
+
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS tags (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL UNIQUE
+        )
+    """)
+
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS memory_tags (
+            memory_id INTEGER NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
+            tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+            PRIMARY KEY (memory_id, tag_id)
+        )
+    """)
+
+    await db.execute("""
+        CREATE INDEX IF NOT EXISTS idx_memory_tags_tag
+        ON memory_tags(tag_id)
+    """)
