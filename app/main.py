@@ -94,6 +94,11 @@ async def main():
     await init_db()
     logger.info("База данных готова")
 
+    # Инициализация якорей личности Таи
+    from app.services.message_processor import _init_personality_anchors
+    await _init_personality_anchors()
+    logger.info("Якоря личности загружены")
+
     recovered = await recover_pending_messages()
 
     if recovered:
