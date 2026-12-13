@@ -103,6 +103,9 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/remember "):
             await handle_remember_command(message, stripped[10:].strip())
             return
+        if stripped.startswith("/tag "):
+            await handle_tag_command(message, stripped[5:].strip())
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -145,7 +148,8 @@ async def handle_help_command(message: Message) -> None:
         "• /backup — бэкап базы данных\n"
         "• /remember <факт> — вручную сохранить в память\n"
         "• /ping — быстрая проверка\n"
-        "• /tags — список тегов памяти\n\n"
+        "• /tags — список тегов памяти\n"
+        "• /tag <id> <тег> — тегировать воспоминание\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -310,6 +314,33 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_tag_command(message: Message, args: str) -> None:
+    """Команда /tag <id> <тег> — тегирование воспоминания."""
+    from app.database.tags import tag_memory
+
+    parts = args.split(maxsplit=1)
+    if len(parts) < 2:
+        await message.answer("Использование: /tag <id> <тег>")
+        return
+
+    try:
+        mem_id = int(parts[0])
+    except ValueError:
+        await message.answer("ID должен быть числом.")
+        return
+
+    tag_name = parts[1].strip()
+    if not tag_name:
+        await message.answer("Тег не может быть пустым.")
+        return
+
+    try:
+        await tag_memory(mem_id, tag_name)
+        await message.answer(f"🏷 Тег \"{tag_name}\" привязан к воспоминанию #{mem_id}")
+    except Exception as e:
+        await message.answer(f"❌ Ошибка: {e}")
 
 
 async def handle_tags_command(message: Message) -> None:
