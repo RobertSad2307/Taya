@@ -224,6 +224,18 @@ async def _migration_5(db: aiosqlite.Connection) -> None:
     """)
 
 
+@migration(7, "favourites")
+async def _migration_7(db: aiosqlite.Connection) -> None:
+    """Добавляет таблицу избранных воспоминаний."""
+
+    await db.execute("""
+        CREATE TABLE IF NOT EXISTS favourites (
+            memory_id INTEGER PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,
+            created_at TEXT DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+
+
 @migration(6, "recurring_events")
 async def _migration_6(db: aiosqlite.Connection) -> None:
     """Добавляет поддержку повторяющихся событий."""

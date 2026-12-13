@@ -18,6 +18,7 @@ from app.services.message_batcher import recover_pending_messages
 from app.services.message_processor import graceful_shutdown
 from app.scheduler.reminders import reminder_loop
 from app.telegram.handlers import router
+from app.telegram.menus import router as menus_router
 from app.utils.healthcheck import start_health_server
 
 # Задержки переподключения при сетевых сбоях (сек).
@@ -67,6 +68,7 @@ async def main():
     bot = Bot(token=BOT_TOKEN)
     dp = Dispatcher()
 
+    dp.include_router(menus_router)
     dp.include_router(router)
 
     logger.info("Telegram-бот готов к работе")
