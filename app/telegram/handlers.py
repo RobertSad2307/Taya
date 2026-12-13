@@ -115,6 +115,9 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/repeat "):
             await handle_repeat_command(message, stripped[8:].strip())
             return
+        if stripped == "/summary":
+            await handle_summary_command(message)
+            return
 
     # Обработка файла в режиме импорта
     global _import_mode
@@ -161,7 +164,8 @@ async def handle_help_command(message: Message) -> None:
         "• /tag <id> <тег> — тегировать воспоминание\n"
         "• /findtag <тег> — поиск воспоминаний по тегу\n"
         "• /recurring — список повторяющихся событий\n"
-        "• /repeat <название> — создать повторяющееся событие\n\n"
+        "• /repeat <название> — создать повторяющееся событие\n"
+        "• /summary — краткая сводка по проектам и задачам\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -326,6 +330,44 @@ async def handle_import_command(message: Message) -> None:
     await message.answer(
         "📥 Отправь мне JSON-файл экспорта следующим сообщением, и я восстановлю данные."
     )
+
+
+async def handle_summary_command(message: Message) -> None:
+    """Команда /summary — краткая сводка по задачам и проектам."""
+    from app.database.tasks import get_tasks
+    from app.database.projects import get_projects
+    from app.database.events import get_events
+
+    tasks = await get_tasks()
+    projects = await get_projects()
+    events = await get_events(limit=50)
+
+    active_tasks = [t for t in tasks if (t[3] if isinstance(t, (tuple, list)) else t.get("status")) in ("planned", "in_progress", "waiting")]
+    active_projects = [p for p in projects if p["status"] in ("planned", "in_progress", "waiting")]
+
+    # События на сегодня
+    from datetime import datetime
+    today = datetime.now().strftime("%Y-%m-%d")
+    today_events = [e for e in events if e.get("start_at", "")[:10] == today]
+
+    lines = [
+        "📋 Сводка Таи:",
+        f"  📝 Активных задач: {len(active_tasks)}",
+        f"  📁 Активных проектов: {len(active_projects)}",
+        f"  📅 Событий сегодня: {len(today_events)}",
+    ]
+
+    if active_projects:
+        lines.append("\n  Проекты:")
+        for p in active_projects[:5]:
+            lines.append(f"    • {p['title']}")
+
+    if today_events:
+        lines.append("\n  Сегодня:")
+        for e in today_events[:5]:
+            lines.append(f"    • {e['title']}")
+
+    await message.answer("\n".join(lines))
 
 
 async def handle_recurring_command(message: Message) -> None:
