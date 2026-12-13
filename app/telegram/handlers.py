@@ -49,6 +49,9 @@ async def receive_message(message: Message) -> None:
         if stripped.startswith("/add "):
             await handle_add_task_command(message, stripped[5:].strip())
             return
+        if stripped.startswith("/done "):
+            await handle_done_command(message, stripped[6:].strip())
+            return
 
     if not message.text:
         await message.answer(
@@ -72,7 +75,8 @@ async def handle_help_command(message: Message) -> None:
         "• /status — диагностика бота\n"
         "• /help — эта справка\n"
         "• /tasks — список активных задач\n"
-        "• /add <название> — быстрое добавление задачи\n\n"
+        "• /add <название> — быстрое добавление задачи\n"
+        "• /done <id> — завершить задачу\n\n"
         "Что я умею:\n"
         "• Отвечать на вопросы\n"
         "• Запоминать информацию о тебе\n"
@@ -116,6 +120,32 @@ async def handle_add_task_command(message: Message, title: str) -> None:
 
     task_id = await create_task(title=title, priority=3)
     await message.answer(f"✅ Задача #{task_id} добавлена: {title}")
+
+
+async def handle_done_command(message: Message, task_id_str: str) -> None:
+    """Команда /done <id> — быстрое завершение задачи."""
+    from app.database.tasks import update_task_status, get_task_by_id
+
+    if not task_id_str:
+        await message.answer("Использование: /done <id задачи>")
+        return
+
+    try:
+        task_id = int(task_id_str)
+    except ValueError:
+        await message.answer("ID задачи должен быть числом. Пример: /done 5")
+        return
+
+    task = await get_task_by_id(task_id)
+    if task is None:
+        await message.answer(f"Задача #{task_id} не найдена.")
+        return
+
+    updated = await update_task_status(task_id, "completed")
+    if updated:
+        await message.answer(f"✅ Задача #{task_id} завершена: {task['title']}")
+    else:
+        await message.answer(f"Не удалось завершить задачу #{task_id}.")
 
 
 async def handle_status_command(message: Message) -> None:
